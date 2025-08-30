@@ -1425,6 +1425,50 @@
                 transform: translateY(-1px);
             }
 
+            /* API Instructions in Settings Panel */
+            .api-instructions {
+                margin-bottom: 12px;
+                padding: 12px;
+                background: rgba(255, 255, 255, 0.05);
+                border-radius: var(--radius);
+                border: 1px solid var(--border-color);
+            }
+
+            .api-instructions-text {
+                color: var(--text-secondary);
+                font-size: 0.9rem;
+                margin-bottom: 10px;
+                line-height: 1.4;
+            }
+
+            .api-instructions-links {
+                display: flex;
+                gap: 8px;
+                flex-wrap: wrap;
+            }
+
+            .api-instruction-link {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                padding: 6px 12px;
+                background: var(--control-bg);
+                color: var(--text-primary);
+                text-decoration: none;
+                border-radius: var(--radius);
+                border: 1px solid var(--border-color);
+                font-size: 0.85rem;
+                font-weight: 500;
+                transition: var(--transition);
+            }
+
+            .api-instruction-link:hover {
+                background: var(--accent-color);
+                color: white;
+                border-color: var(--accent-color);
+                transform: translateY(-1px);
+            }
+
             .welcome-api-input {
                 text-align: left;
                 max-width: 300px;
@@ -1633,7 +1677,7 @@
                         <div class="control-label">
                             <span>Prompt</span>
                         </div>
-                        <textarea class="text-input auto-resize-textarea" id="promptInput" placeholder="superman" title="Describe what you want the AI to generate" rows="1"></textarea>
+                        <textarea class="text-input auto-resize-textarea" id="promptInput" placeholder="blooming flower with delicate petals..." title="Describe what you want the AI to generate" rows="1"></textarea>
                     </div>
                     
                     <!-- Prompt Presets Section -->
@@ -1644,16 +1688,12 @@
                         </div>
                         <div class="advanced-content" id="promptPresetsContent">
                             <div class="prompt-preset-grid">
-                                <button class="preset-btn" onclick="setPrompt('portrait of a superhero in red cape, muscular build, heroic pose, dramatic lighting, cinematic composition, highly detailed, 8k resolution, photorealistic')">Superhero</button>
-                                <button class="preset-btn" onclick="setPrompt('beautiful anime girl with large expressive eyes, colorful hair, detailed face, soft lighting, studio ghibli style, high quality artwork, vibrant colors')">Anime Girl</button>
-                                <button class="preset-btn" onclick="setPrompt('cyberpunk cityscape at night, neon lights, futuristic buildings, rain reflections, dark atmosphere, blade runner aesthetic, highly detailed, 4k')">Cyberpunk</button>
-                                <button class="preset-btn" onclick="setPrompt('majestic dragon with detailed scales, powerful wings spread, fantasy creature, epic pose, dramatic lighting, mythical beast, high detail, concept art')">Dragon</button>
-                                <button class="preset-btn" onclick="setPrompt('fantasy landscape with snow-capped mountains, mystical forest, magical atmosphere, golden hour lighting, epic vista, highly detailed, concept art style')">Fantasy</button>
-                                <button class="preset-btn" onclick="setPrompt('futuristic humanoid robot, sleek metallic design, glowing blue accents, advanced technology, sci-fi aesthetic, highly detailed, 3d render quality')">Robot</button>
-                                <button class="preset-btn" onclick="setPrompt('enchanted magical forest with glowing particles, mystical trees, ethereal lighting, fantasy atmosphere, vibrant colors, highly detailed, fairy tale style')">Forest</button>
-                                <button class="preset-btn" onclick="setPrompt('massive space station orbiting planet, sci-fi architecture, detailed hull, cosmic background, stars and nebula, futuristic design, cinematic view')">Space</button>
-                                <button class="preset-btn" onclick="setPrompt('underwater coral reef scene with colorful tropical fish, crystal clear water, marine life, vibrant coral formations, natural lighting, high detail')">Ocean</button>
-                                <button class="preset-btn" onclick="setPrompt('steampunk airship with brass fittings, Victorian era design, mechanical details, steam and gears, vintage aesthetic, highly detailed, concept art')">Steampunk</button>
+                                <button class="preset-btn active" onclick="setPrompt('blooming flower with delicate petals, vibrant colors, soft natural lighting, botanical beauty, detailed macro photography, spring garden atmosphere')">Blooming flower</button>
+                                <button class="preset-btn" onclick="setPrompt('spectacular fireworks display, colorful explosions in night sky, bright sparks and trails, celebration atmosphere, dynamic motion, festive lighting')">Fireworks</button>
+                                <button class="preset-btn" onclick="setPrompt('fluffy cotton candy texture, pastel pink and blue swirls, soft dreamy atmosphere, sweet confection, carnival vibes, whimsical and light')">Cotton candy</button>
+                                <button class="preset-btn" onclick="setPrompt('bouncing colorful balls in motion, dynamic movement, playful energy, vibrant spheres, kinetic art, fun and energetic atmosphere')">Bouncing balls</button>
+                                <button class="preset-btn" onclick="setPrompt('autumn forest leaves falling, golden and red foliage, gentle breeze, natural beauty, seasonal colors, peaceful woodland scene')">Forest leaves</button>
+                                <button class="preset-btn" onclick="setPrompt('chrome liquid metal waves, reflective surface, fluid dynamics, metallic sheen, futuristic aesthetic, smooth flowing motion')">Chrome blob waves</button>
                             </div>
                         </div>
                     </div>
@@ -2102,6 +2142,17 @@
                         <div class="control-item">
                             <div class="control-label">
                                 <span>API Key</span>
+                            </div>
+                            <div class="api-instructions" id="apiInstructions" style="display: none;">
+                                <p class="api-instructions-text">To use AI features: First get the passcode from Discord, then get your API key:</p>
+                                <div class="api-instructions-links">
+                                    <a href="https://discord.com/channels/1368975848123666553/1399823418240663592/1410359887950516224" target="_blank" class="api-instruction-link">
+                                        💬 Get Passcode from Discord
+                                    </a>
+                                    <a href="https://app.daydream.live/StreamDiffusionTD/api-key" target="_blank" class="api-instruction-link">
+                                        🔗 Get API Key
+                                    </a>
+                                </div>
                             </div>
                             <input type="password" class="api-input" id="apiKeyInput" placeholder="sk_..." title="Enter your Daydream API key" />
                             <div class="checkbox-container">
