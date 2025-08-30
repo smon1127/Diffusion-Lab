@@ -1591,14 +1591,14 @@
                     <div class="control-item">
                         <div class="control-label">
                             <span>Background <div class="tooltip"><span class="info-icon">i</span>
-                                <span class="tooltiptext">Upload image or use camera feed as background behind fluid effects</span>
+                                <span class="tooltiptext">Upload media as background behind fluid effects. Images: PNG, JPG, JPEG. Videos: MP4, WebM, MOV (max 50MB, auto-loops). Or use camera feed.</span>
                             </div></span>
                         </div>
                         <div class="image-upload-container">
-                            <input type="file" id="imageUpload" accept=".png,.jpg,.jpeg" style="display: none;">
+                            <input type="file" id="mediaUpload" accept=".png,.jpg,.jpeg,.mp4,.webm,.mov" style="display: none;">
                             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                                <button class="modern-button secondary" onclick="document.getElementById('imageUpload').click()">
-                                    📁 Choose Image
+                                <button class="modern-button secondary" onclick="document.getElementById('mediaUpload').click()">
+                                    📁 Choose Media
                                 </button>
                                 <button class="modern-button secondary" id="cameraButton" onclick="toggleCamera()">
                                     📷 Camera
@@ -1607,9 +1607,7 @@
                                     🗑️ Clear
                                 </button>
                             </div>
-                            <div class="image-preview" id="imagePreview" style="display: none;">
-                                <img id="previewImg" alt="Background preview">
-                            </div>
+
                             <div class="camera-preview" id="cameraPreview" style="display: none;">
                                 <video id="cameraVideo" autoplay muted style="width: 100%; max-height: 80px; border-radius: 4px;"></video>
                             </div>
@@ -1618,7 +1616,7 @@
                         <div class="control-item" id="backgroundScaleControl" style="display: none;">
                             <div class="control-label">
                                 <span>Scale <div class="tooltip"><span class="info-icon">i</span>
-                                    <span class="tooltiptext">Background image size: 0.1 = very small, 1.0 = fit viewport, 2.0 = 2x larger</span>
+                                    <span class="tooltiptext">Background media size: 0.1 = very large, 1.0 = fit viewport, 2.0 = small</span>
                                 </div></span>
                                 <span class="control-value" id="backgroundImageScaleValue">1.00</span>
                             </div>
