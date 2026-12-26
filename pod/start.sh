@@ -41,25 +41,32 @@ STATUS_PID=$!
 # from the volume itself (no atomic rename, slow small files).
 GLOBAL="${GLOBAL_DIR:-/global}"
 HF_ARCHIVE="$GLOBAL/hf/hub.tar"
-STREAMS=8
+STREAMS=4                      # per archive; three archives at once = 12 reads at a time
+PIECE=$(( 256 * 1024 * 1024 ))
 TMP=/workspace/tmp
 mkdir -p /workspace/hf /workspace/engines "$TMP"
 
-# pfetch SRC DST: copies SRC to DST over $STREAMS parallel range reads
+# pfetch SRC DST: copies SRC to DST in 256 MB pieces, $STREAMS at a time. Every piece is retried:
+# the volume's mount sometimes fails a read with "Cannot allocate memory" under load, and a
+# piece that silently stayed empty would make a corrupt archive. Fails if a piece can't be read.
 pfetch() {
-    local src="$1" dst="$2" size chunk i
-    size=$(stat -c %s "$src"); chunk=$(( (size + STREAMS - 1) / STREAMS ))
+    local src="$1" dst="$2" size units
+    size=$(stat -c %s "$src"); units=$(( (size + PIECE - 1) / PIECE ))
     : > "$dst"
-    for i in $(seq 0 $(( STREAMS - 1 ))); do
-        dd if="$src" of="$dst" bs=16M iflag=skip_bytes,count_bytes oflag=seek_bytes conv=notrunc status=none \
-            skip=$(( i * chunk )) seek=$(( i * chunk )) count="$chunk" &
-    done
-    wait
+    export PF_SRC="$src" PF_DST="$dst" PF_PIECE="$PIECE"
+    seq 0 $(( units - 1 )) | xargs -P "$STREAMS" -I{} bash -c '
+        for try in 1 2 3 4 5 6 7 8; do
+            dd if="$PF_SRC" of="$PF_DST" bs=16M iflag=skip_bytes,count_bytes oflag=seek_bytes conv=notrunc status=none \
+                skip=$(( {} * PF_PIECE )) seek=$(( {} * PF_PIECE )) count="$PF_PIECE" && exit 0
+            sleep "$try"
+        done
+        echo "[start] could not read piece {} of $PF_SRC" >&2; exit 1'
+    [ "$(stat -c %s "$dst")" = "$size" ]
 }
 # unpack ARCHIVE DIR [zstd]: fetch ARCHIVE, extract it into DIR, delete the local copy
 unpack() {
     local archive="$1" dir="$2" local_copy="$TMP/$(basename "$1")"
-    pfetch "$archive" "$local_copy"
+    pfetch "$archive" "$local_copy" || { rm -f "$local_copy"; return 1; }
     if [ "${3:-}" = zstd ]; then tar -I 'zstd -T0' -xf "$local_copy" -C "$dir"; else tar -xf "$local_copy" -C "$dir"; fi
     rm -f "$local_copy"
 }
@@ -89,7 +96,7 @@ unpack_models & MODELS_PID=$!
 unpack_engines & ENGINES_PID=$!
 
 if [ -f "$ARCHIVE" ]; then
-    unpack "$ARCHIVE" / zstd
+    unpack "$ARCHIVE" / zstd || { echo "[start] environment unpack failed, retrying once"; rm -rf /opt/env; unpack "$ARCHIVE" / zstd; }
     echo "[start] environment unpacked after $(( $(date +%s) - t0 ))s"
 else
     stage "installing the AI (first start of this release, about 15 min)"

@@ -77,7 +77,7 @@ LOAD_ERROR_GRACE_SECONDS = 120
 # GLOBAL_DIR/engines/<gpu>-<size>.tar, because a global volume is object storage and nothing runs from it
 GLOBAL_DIR = os.environ.get("GLOBAL_DIR", "/global")
 
-def parallel_copy(src: str, dst: str, streams: int = 8):
+def parallel_copy(src: str, dst: str, streams: int = 4):
     """Copies a big file from the global volume over several parallel range reads (one stream
     reads only ~65 MB/s there, streams add up)."""
     from concurrent.futures import ThreadPoolExecutor
@@ -90,7 +90,14 @@ def parallel_copy(src: str, dst: str, streams: int = 8):
         with open(src, "rb", buffering=0) as fin, open(dst, "r+b", buffering=0) as fout:
             pos = start
             while pos < end:
-                data = os.pread(fin.fileno(), min(16 << 20, end - pos), pos)
+                for attempt in range(8):  # the volume's mount sometimes fails a read under load (ENOMEM)
+                    try:
+                        data = os.pread(fin.fileno(), min(16 << 20, end - pos), pos)
+                        break
+                    except OSError:
+                        if attempt == 7:
+                            raise
+                        time.sleep(attempt + 1)
                 if not data:
                     raise IOError(f"short read on {src} at {pos}")
                 os.pwrite(fout.fileno(), data, pos)
