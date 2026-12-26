@@ -29,7 +29,8 @@ Browser ──POST start / GET status──> api/runpod.php ──RunPod REST v2
 | `MAX_SESSION_MINUTES` | 60 | hard limit after boot (api/runpod.php passes its own value) |
 | `ICE_SERVERS` | Google STUN | JSON list of `{urls, username?, credential?}`, e.g. a TURN fallback |
 | `SD_CONFIG` | `/app/config.yaml` | StreamDiffusion config |
-| `HF_HOME` | `/workspace/hf` | model cache on the network volume |
+| `HF_HOME` | `/workspace/hf` | model cache on the pod's disk (unpacked from `/global/hf/hub.tar` at boot) |
+| `GLOBAL_DIR` | `/global` | where the global volume is mounted (api/runpod.php mounts it); holds the archives |
 | `RUNPOD_POD_ID`, `RUNPOD_API_KEY` | injected by RunPod | used for self-terminate |
 
 ## Phase 0 spike findings (2026-11-14, RTX 4090, Secure Cloud, EU-RO-1, $0.89/h)
@@ -120,6 +121,15 @@ Takeaways:
   counted as idle and would have run until the 60-minute limit.
 
 ## Operating it
+- **Storage: a global volume, no monthly cost while unused.** The old 80 GB network volume billed
+  about $7/month around the clock. Now everything big is an archive on a RunPod *global volume*
+  (free up to 100 GB per account), mounted at `/global`: `envs/env-<release>.tar.zst`,
+  `hf/hub.tar`, `engines/<gpu>-<size>.tar`. `start.sh` unpacks the three in parallel onto the
+  pod's own disk (`/workspace`, `RUNPOD_CONTAINER_DISK_GB` = 80 for the unpacked files and
+  engine builds); `server.py` fetches the engines for another size on demand and saves freshly
+  built ones back. A global volume is object storage (no atomic rename, slow small files), so
+  nothing runs from it directly. Missing archives are rebuilt/downloaded and saved by the pod.
+  Reads cost $0.0005 per 1,000 requests, writes $0.005 per 1,000 (a few large files: cents).
 - **GPU fallback list** (`RUNPOD_GPU_IDS`, all in EU-RO-1 where the volume lives; stock there is
   often LOW, so one type is not enough): RTX 4090 ($0.89/h) → RTX PRO 4500 32 GB ($0.72/h) →
   RTX 5090 ($1.39/h) → A100 80 GB PCIe ($2.09/h). TensorRT engines are per GPU type and

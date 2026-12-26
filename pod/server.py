@@ -37,6 +37,7 @@ import logging
 import os
 import re
 import socket
+import subprocess
 import threading
 import time
 import uuid
@@ -72,6 +73,34 @@ MAX_PARAMS_BYTES = 2 * 1024 * 1024  # room for one downscaled style image as a d
 MAX_STYLE_IMAGE_BYTES = 1024 * 1024
 ALLOWED_SIZES = ("512", "768", "1024")  # the page's STREAM_RESOLUTIONS
 LOAD_ERROR_GRACE_SECONDS = 120
+# Global volume (archives only; see start.sh): engines are fetched from / saved to
+# GLOBAL_DIR/engines/<gpu>-<size>.tar, because a global volume is object storage and nothing runs from it
+GLOBAL_DIR = os.environ.get("GLOBAL_DIR", "/global")
+
+def parallel_copy(src: str, dst: str, streams: int = 8):
+    """Copies a big file from the global volume over several parallel range reads (one stream
+    reads only ~65 MB/s there, streams add up)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    size = os.path.getsize(src)
+    chunk = -(-size // streams)
+
+    def copy_range(index: int):
+        start, end = index * chunk, min(size, (index + 1) * chunk)
+        with open(src, "rb", buffering=0) as fin, open(dst, "r+b", buffering=0) as fout:
+            pos = start
+            while pos < end:
+                data = os.pread(fin.fileno(), min(16 << 20, end - pos), pos)
+                if not data:
+                    raise IOError(f"short read on {src} at {pos}")
+                os.pwrite(fout.fileno(), data, pos)
+                pos += len(data)
+
+    with open(dst, "wb") as out:
+        out.truncate(size)
+    with ThreadPoolExecutor(streams) as pool:
+        list(pool.map(copy_range, range(streams)))
+
 
 BOOT = time.monotonic()
 state = {"ready": False, "stage": "starting", "last_activity": time.monotonic()}
@@ -146,12 +175,58 @@ class Engine:
         self.pending_params = None
         self.width = self.height = 512
         self.engine_dirs = ""      # engine_dir with {gpu} filled in, {size} still open
+        self.gpu = ""
 
     def engine_dir(self, size: int) -> str:
         return self.engine_dirs.replace("{size}", str(size))
 
     def has_engines(self, size: int) -> bool:
         return any(name.endswith(".engine") for _, _, files in os.walk(self.engine_dir(size)) for name in files)
+
+    def engine_archive(self, size: int) -> str:
+        return os.path.join(GLOBAL_DIR, "engines", f"{self.gpu}-{size}.tar")
+
+    def engine_root(self, size: int) -> str:
+        """The folder the archive is relative to: engine_dir is <root>/<gpu>/<size>."""
+        return os.path.dirname(os.path.dirname(self.engine_dir(size)))
+
+    def fetch_engines(self, size: int) -> bool:
+        """Unpacks this GPU's engines for `size` from the global volume, if saved there."""
+        archive = self.engine_archive(size)
+        if self.has_engines(size) or not os.path.isfile(archive):
+            return False
+        state["stage"] = f"loading engines for {size} x {size}"
+        t0 = time.monotonic()
+        local = f"/workspace/tmp/{os.path.basename(archive)}"
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        parallel_copy(archive, local)
+        try:
+            result = subprocess.run(["tar", "-xf", local, "-C", self.engine_root(size)])
+        finally:
+            os.remove(local)
+        log.info("engines unpacked from %s in %.0fs (rc %d)", archive, time.monotonic() - t0, result.returncode)
+        return result.returncode == 0
+
+    def save_engines(self, size: int):
+        """Saves freshly built engines to the global volume, so no later start (or other pod) builds them again."""
+        if not os.path.isdir(GLOBAL_DIR):
+            return
+        archive = self.engine_archive(size)
+        tmp = f"{archive}.tmp.{os.getpid()}"
+        try:
+            os.makedirs(os.path.dirname(archive), exist_ok=True)
+            t0 = time.monotonic()
+            state["stage"] = "saving the new engines"
+            relative = os.path.relpath(self.engine_dir(size), self.engine_root(size))
+            subprocess.run(["tar", "-cf", tmp, "-C", self.engine_root(size), relative], check=True)
+            os.replace(tmp, archive)
+            log.info("engines saved to %s in %.0fs", archive, time.monotonic() - t0)
+        except Exception:
+            log.exception("could not save the engines to %s", GLOBAL_DIR)
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
     def build_stage(self, size: int, action: str) -> str:
         if self.has_engines(size):
@@ -164,7 +239,7 @@ class Engine:
 
         config = load_config(SD_CONFIG)
         config["output_type"] = "np"
-        gpu = re.sub(r"[^a-z0-9]+", "-", torch.cuda.get_device_name().lower()).strip("-")
+        gpu = self.gpu = re.sub(r"[^a-z0-9]+", "-", torch.cuda.get_device_name().lower()).strip("-")
         self.engine_dirs = str(config.get("engine_dir", "/workspace/engines/{gpu}/{size}")).replace("{gpu}", gpu)
         size = int(config.get("width", 512))
         state["stage"] = self.build_stage(size, "loading models")
@@ -183,7 +258,13 @@ class Engine:
         from streamdiffusion import create_wrapper_from_config
 
         config = {**self.config, "width": size, "height": size, "engine_dir": self.engine_dir(size)}
+        self.fetch_engines(size)
+        building = not self.has_engines(size)
+        if building:
+            state["stage"] = self.build_stage(size, "")
         self.wrapper = create_wrapper_from_config(config)
+        if building:
+            self.save_engines(size)
         self.width = self.height = size
         # One warm-up frame so the first visitor doesn't pay for lazy initialisation
         self.wrapper(image=Image.new("RGB", (size, size)))

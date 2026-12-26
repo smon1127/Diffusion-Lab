@@ -9,7 +9,8 @@ name: Deploy to diffusionlab.de
 #              DEPLOY_KNOWN_HOSTS (sftp only: output of `ssh-keyscan <host>`)
 #   variables: DEPLOY_PROTOCOL (ftps or sftp, default ftps)
 #              RUNPOD_TEMPLATE_ID, RUNPOD_IMAGE, RUNPOD_GPU_IDS, RUNPOD_DATA_CENTER_IDS,
-#              RUNPOD_NETWORK_VOLUME_ID, RUNPOD_CLOUD, RUNPOD_PORT,
+#              RUNPOD_GLOBAL_VOLUME_ID, RUNPOD_NETWORK_VOLUME_ID,
+#              RUNPOD_CONTAINER_DISK_GB, RUNPOD_CLOUD, RUNPOD_PORT,
 #              RUNPOD_MAX_SESSION_MINUTES (see tools/runpod-config.py)
 
 on:
@@ -48,7 +49,9 @@ jobs:
           RUNPOD_IMAGE: ${{ vars.RUNPOD_IMAGE }}
           RUNPOD_GPU_IDS: ${{ vars.RUNPOD_GPU_IDS }}
           RUNPOD_DATA_CENTER_IDS: ${{ vars.RUNPOD_DATA_CENTER_IDS }}
+          RUNPOD_GLOBAL_VOLUME_ID: ${{ vars.RUNPOD_GLOBAL_VOLUME_ID }}
           RUNPOD_NETWORK_VOLUME_ID: ${{ vars.RUNPOD_NETWORK_VOLUME_ID }}
+          RUNPOD_CONTAINER_DISK_GB: ${{ vars.RUNPOD_CONTAINER_DISK_GB }}
           RUNPOD_CLOUD: ${{ vars.RUNPOD_CLOUD }}
           RUNPOD_PORT: ${{ vars.RUNPOD_PORT }}
           RUNPOD_MAX_SESSION_MINUTES: ${{ vars.RUNPOD_MAX_SESSION_MINUTES }}
