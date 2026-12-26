@@ -9,8 +9,8 @@
 // ready (pod /health says ready; podUrl + token are returned), stopped, error. While
 // loading, `stage` carries the pod's own progress label (e.g. "loading models").
 //
-// One pod at a time, created from a RunPod template with the models and TensorRT
-// engines on a network volume. After a session it stays on standby for its idle time
+// One pod at a time, created from a RunPod template; the models, environment and TensorRT
+// engines are archives on a global volume that the pod unpacks at boot. After a session it stays on standby for its idle time
 // (IDLE_MINUTES, 5), so starting again is quick, then stops itself; it is stopped, not
 // deleted: a stopped pod costs nothing and resumes on the same host with its image cached.
 // If that host has no free GPU, or RUNPOD_IMAGE names a newer release, a new pod is
@@ -151,8 +151,16 @@ function createPod(array $config): ?string
     if (!empty($config['dataCenterIds'])) {
         $body['dataCenterIds'] = array_values($config['dataCenterIds']);
     }
-    if (!empty($config['networkVolumeId'])) {
+    // The global volume holds the archives the pod unpacks at boot (pod/start.sh): free up to
+    // 100 GB, no monthly cost while unused, and not tied to one data center. The older network
+    // volume is still supported (mounted at /workspace) until it is deleted.
+    if (!empty($config['globalVolumeId'])) {
+        $body['mounts'] = ['global' => [['volumeId' => $config['globalVolumeId'], 'path' => '/global']]];
+    } elseif (!empty($config['networkVolumeId'])) {
         $body['mounts'] = ['network' => [['volumeId' => $config['networkVolumeId'], 'path' => '/workspace']]];
+    }
+    if (!empty($config['containerDiskGb'])) {
+        $body['disk'] = (int) $config['containerDiskGb']; // the unpacked environment, models and engines live here
     }
     // create-pod places exactly the GPU type it is given, so try the list in order
     foreach ($config['gpuIds'] as $gpuId) {
