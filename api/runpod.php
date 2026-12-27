@@ -120,7 +120,7 @@ function podUrl(array $config, string $podId): string
     return 'https://' . $podId . '-' . (int) ($config['port'] ?? 8000) . '.proxy.runpod.net';
 }
 
-// Asks the pod itself whether the models are loaded: [ready, stage]. The proxy answers
+// Asks the pod itself whether the models are loaded: [ready, stage, size]. The proxy answers
 // 502/404 while the container boots.
 function podHealth(array $config, string $podId): array
 {
@@ -136,11 +136,12 @@ function podHealth(array $config, string $podId): array
     curl_close($curl);
     $health = is_string($response) ? json_decode($response, true) : null;
     if ($status !== 200 || !is_array($health)) {
-        return [false, 'starting server'];
+        return [false, 'starting server', null];
     }
     // Only pass on a short, plain stage label (it is shown in the warm-up overlay)
     $stage = preg_replace('/[^a-zA-Z0-9 ,.()-]/', '', substr((string) ($health['stage'] ?? ''), 0, 80));
-    return [($health['ready'] ?? false) === true, $stage];
+    $size = (string) ($health['size'] ?? '');
+    return [($health['ready'] ?? false) === true, $stage, in_array($size, SIZES, true) ? (int) $size : null];
 }
 
 function createPod(array $config, string $size = '512'): ?string
@@ -347,8 +348,8 @@ if ($action === 'start' || $action === 'warm') {
         } elseif ($status !== 404 && $podStatus === 'EXITED') {
             checkStartRate($now);
             $rateChecked = true;
-            // A stopped pod keeps the size it was created with, so a warm-up for another size replaces it
-            $otherSize = $warm && (string) ($pod['env']['START_SIZE'] ?? '512') !== $size;
+            // A stopped pod keeps the size it was created with, so a start for another size replaces it
+            $otherSize = (string) ($pod['env']['START_SIZE'] ?? '512') !== $size;
             if (!$otherSize && resumePod($config, $pod)) {
                 $state['startedAt'] = $now;
                 $running = true;
@@ -442,6 +443,11 @@ $clients[$session] = $now;
 $state['clients'] = $clients;
 $podStatus = (string) ($pod['status'] ?? '');
 $result = ['success' => true, 'uptime' => $now - (int) $state['startedAt'], 'costPerHour' => (float) ($pod['cost'] ?? 0)];
+// While it boots, the size it was created for; once ready, what the pod itself reports
+$bootSize = (string) ($pod['env']['START_SIZE'] ?? '512');
+if (in_array($bootSize, SIZES, true)) {
+    $result['size'] = (int) $bootSize;
+}
 if ($podStatus === 'EXITED') {
     // Stopped itself (idle or time limit): keep it for the next start
     $state = ['podId' => $podId, 'startedAt' => null, 'clients' => []];
@@ -452,13 +458,16 @@ if ($podStatus === 'EXITED') {
     $result['state'] = $podStatus === 'ERROR' ? 'error' : 'stopped';
 } elseif ($podStatus !== 'RUNNING' || empty($pod['runtime'])) {
     $result['state'] = 'starting';
-} elseif (!([$ready, $stage] = podHealth($config, $podId))[0]) {
+} elseif (!([$ready, $stage, $podSize] = podHealth($config, $podId))[0]) {
     $result['state'] = $stage === 'error' ? 'error' : 'loading';
     $result['stage'] = $stage;
 } else {
     $result['state'] = 'ready';
     $result['podUrl'] = podUrl($config, $podId);
     $result['token'] = issueToken($config['tokenSecret'], $podId);
+    if ($podSize !== null) {
+        $result['size'] = $podSize; // older pod images don't report it
+    }
 }
 $saveState($state);
 respond(200, $result);

@@ -585,7 +585,8 @@ async def params_post(request: web.Request):
 
 
 async def health(_request: web.Request):
-    return web.json_response({"ready": state["ready"], "stage": state["stage"]})
+    # size: what the pipeline is loaded at, so the page can use a running GPU as it is
+    return web.json_response({"ready": state["ready"], "stage": state["stage"], "size": engine.width})
 
 
 # --- self-stop ----------------------------------------------------------------------
