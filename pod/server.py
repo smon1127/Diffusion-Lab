@@ -208,7 +208,7 @@ class Engine:
         os.makedirs(os.path.dirname(local), exist_ok=True)
         parallel_copy(archive, local)
         try:
-            result = subprocess.run(["tar", "-xf", local, "-C", self.engine_root(size)])
+            result = subprocess.run(["tar", "--no-same-owner", "-xf", local, "-C", self.engine_root(size)])
         finally:
             os.remove(local)
         log.info("engines unpacked from %s in %.0fs (rc %d)", archive, time.monotonic() - t0, result.returncode)

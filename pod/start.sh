@@ -63,11 +63,13 @@ pfetch() {
         echo "[start] could not read piece {} of $PF_SRC" >&2; exit 1'
     [ "$(stat -c %s "$dst")" = "$size" ]
 }
-# unpack ARCHIVE DIR [zstd]: fetch ARCHIVE, extract it into DIR, delete the local copy
+# unpack ARCHIVE DIR [zstd]: fetch ARCHIVE, extract it into DIR, delete the local copy.
+# --no-same-owner: archives were packed under a user namespace; chown fails there, and the resulting
+# non-zero tar status skipped the delete and reported a failed unpack.
 unpack() {
     local archive="$1" dir="$2" local_copy="$TMP/$(basename "$1")"
     pfetch "$archive" "$local_copy" || { rm -f "$local_copy"; return 1; }
-    if [ "${3:-}" = zstd ]; then tar -I 'zstd -T0' -xf "$local_copy" -C "$dir"; else tar -xf "$local_copy" -C "$dir"; fi
+    if [ "${3:-}" = zstd ]; then tar --no-same-owner -I 'zstd -T0' -xf "$local_copy" -C "$dir"; else tar --no-same-owner -xf "$local_copy" -C "$dir"; fi
     rm -f "$local_copy"
 }
 
