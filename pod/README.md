@@ -148,8 +148,8 @@ In Shortcuts, add "Get Contents of URL" (method POST, header `X-Webhook-Key: <se
 - Warm: `https://diffusionlab.de/api/runpod.php?action=warm&size=1024` (512, 768 or 1024)
 - Stop: `https://diffusionlab.de/api/runpod.php?action=shutdown` (add `&force=1` if in use)
 
-The pod pushes "GPU ready" (tap opens the site at that size) or "failed to load". It also does so
-when a visitor starts the GPU. A ready pod stops after 5 min unused. To replace a leaked secret,
+The pod pushes "GPU ready" (tap opens the site at that size) or "failed to load", and "GPU stopped
+after N min, about $X" when it stops (an estimate). It also does so when a visitor starts the GPU. A ready pod stops after 5 min unused. To replace a leaked secret,
 change it and deploy.
 
 - **Storage: a global volume, no monthly cost while unused.** The old 80 GB network volume billed
