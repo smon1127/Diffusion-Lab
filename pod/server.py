@@ -26,7 +26,7 @@ the GPU model and "{size}" the image size, e.g. /workspace/engines/nvidia-geforc
 because TensorRT engines are built for one GPU type and, with cached attention, one size),
 DISABLE_SELF_STOP=1 for tests.
 START_SIZE (512/768/1024) picks the size loaded at boot. With NTFY_TOPIC set, a push goes to
-ntfy.sh/<topic> when the models are ready or failed to load.
+ntfy.sh/<topic> when the models are ready or failed to load, and when the pod stops.
 """
 import asyncio
 import base64
@@ -634,6 +634,39 @@ async def watchdog(_app):
     task.cancel()
 
 
+cost_per_hour = 0.0  # this pod's price, for the "stopped" push; 0 = unknown
+
+
+def fetch_cost():
+    """Asks RunPod what this pod costs (the price depends on which GPU type was free)."""
+    global cost_per_hour
+    key = os.environ.get("RUNPOD_API_KEY")
+    if not key or POD_ID == "local":
+        return
+    request = urllib.request.Request(
+        "https://api.runpod.io/v2/pods/" + POD_ID,
+        headers={"Authorization": f"Bearer {key}", "User-Agent": "diffusionlab-pod"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            cost_per_hour = float(json.load(response).get("cost") or 0)
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        log.warning("could not read the pod price: %s", type(exc).__name__)
+
+
+def session_summary(seconds: float, per_hour: float) -> str:
+    """An estimate: billing also covers the few seconds before this process started."""
+    summary = f"GPU stopped after {max(1, round(seconds / 60))} min"
+    return summary + (f", about ${seconds * per_hour / 3600:.2f}" if per_hour > 0 else "")
+
+
+async def notify_stopped(_app):
+    # Runs on SIGTERM, so it covers every way of stopping: idle, the webhook, the time limit
+    thread = notify(session_summary(time.monotonic() - BOOT, cost_per_hour), SITE_URL)
+    if thread:
+        thread.join(4)  # the container is killed soon after SIGTERM
+
+
 def notify(message: str, click: str):
     """Best-effort push through ntfy.sh, in its own thread so it never delays the engine."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", NTFY_TOPIC):
@@ -649,7 +682,9 @@ def notify(message: str, click: str):
         except OSError as exc:
             log.warning("push failed: %s", type(exc).__name__)  # the topic stays out of the log
 
-    threading.Thread(target=send, daemon=True).start()
+    thread = threading.Thread(target=send, daemon=True)
+    thread.start()
+    return thread
 
 
 def main():
@@ -668,6 +703,7 @@ def main():
         engine.run()
 
     threading.Thread(target=load_and_run, daemon=True).start()
+    threading.Thread(target=fetch_cost, daemon=True).start()
     app = web.Application(middlewares=[cors_and_auth], client_max_size=MAX_PARAMS_BYTES)
     app.router.add_get("/health", health)
     app.router.add_post("/whip", whip_post)
@@ -675,6 +711,7 @@ def main():
     app.router.add_post("/params", params_post)
     app.router.add_post("/resize", resize_post)
     app.cleanup_ctx.append(watchdog)
+    app.on_shutdown.append(notify_stopped)
     web.run_app(app, host="0.0.0.0", port=PORT, access_log=None)
 
 
