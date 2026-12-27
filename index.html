@@ -4510,6 +4510,18 @@
                             </div>
                         </div>
 
+                        <!-- Auto-accept remote control -->
+                        <div class="control-item">
+                            <div class="toggle-container" onclick="toggleRemoteAuto()" ontouchstart="toggleRemoteAuto(); event.preventDefault();">
+                                <span>Auto-accept Remote Control <div class="tooltip"><span class="info-icon">i</span>
+                                    <span class="tooltiptext">Connect to the helper app on startup without asking</span>
+                                </div></span>
+                                <div class="toggle-switch" id="remoteAutoToggle">
+                                    <div class="toggle-handle"></div>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- Telegram Integration Toggle -->
                         <div class="control-item">
                             <div class="toggle-container" onclick="toggleTelegramReceive()" ontouchstart="toggleTelegramReceive(); event.preventDefault();">
