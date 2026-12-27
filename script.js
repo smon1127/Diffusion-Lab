@@ -9979,6 +9979,16 @@ function applySavedUiState() {
     }).observe(panel, { attributes: true, attributeFilter: ['class', 'style'] });
 }
 
+// ?size=768 (e.g. from the "GPU ready" push) picks the output size, so connecting doesn't
+// switch a warmed-up GPU back to another one
+function applyUrlSize() {
+    const size = Number(new URLSearchParams(location.search).get('size'));
+    if (!STREAM_RESOLUTIONS.includes(size)) return;
+    config.WIDTH = size;
+    config.HEIGHT = size;
+    saveConfig();
+}
+
 function initializeLocalStorage() {
     loadConfig();
     
@@ -9989,6 +9999,8 @@ function initializeLocalStorage() {
         setControlNetPreset('balanced');
         console.log('✅ Applied balanced preset as default');
     }
+    
+    applyUrlSize(); // after the preset check: it saves the config
     
     // Ensure DOM is ready before updating UI elements
     setTimeout(() => {

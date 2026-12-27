@@ -5,6 +5,10 @@
 //   GET  api/runpod.php?action=status&session=...  -> { state, podUrl?, token? }
 //   POST api/runpod.php?action=stop    body { session }: leave; the pod is stopped when nobody is left
 //
+// Webhooks (e.g. Apple Shortcuts), authorised by the X-Webhook-Key header instead of the origin:
+//   POST api/runpod.php?action=warm&size=512|768|1024   start the GPU without joining the queue
+//   POST api/runpod.php?action=shutdown[&force=1]       stop it now; refused while someone uses it
+//
 // state is one of: starting (pod booting), loading (container up, models loading),
 // ready (pod /health says ready; podUrl + token are returned), stopped, error. While
 // loading, `stage` carries the pod's own progress label (e.g. "loading models").
@@ -42,6 +46,8 @@ const TOKEN_TTL_SECONDS = 1200;      // the page fetches a fresh token from stat
 const DEFAULT_MAX_SESSION_MINUTES = 60;
 const POD_ID_PATTERN = '/^[a-z0-9]{8,32}$/';
 const SESSION_PATTERN = '/^[a-f0-9]{32}$/';
+const SIZES = ['512', '768', '1024'];
+const WEBHOOK_ACTIONS = ['warm', 'shutdown'];
 
 function respond(int $status, array $body): never
 {
@@ -137,14 +143,20 @@ function podHealth(array $config, string $podId): array
     return [($health['ready'] ?? false) === true, $stage];
 }
 
-function createPod(array $config): ?string
+function createPod(array $config, string $size = '512'): ?string
 {
     $body = [
         'name' => 'diffusionlab-' . gmdate('Ymd-His'),
         'templateId' => $config['templateId'],
         'cloud' => $config['cloud'] ?? 'SECURE',
-        'env' => ['MAX_SESSION_MINUTES' => (string) ($config['maxSessionMinutes'] ?? DEFAULT_MAX_SESSION_MINUTES)],
+        'env' => [
+            'MAX_SESSION_MINUTES' => (string) ($config['maxSessionMinutes'] ?? DEFAULT_MAX_SESSION_MINUTES),
+            'START_SIZE' => $size, // the pod loads this size first
+        ],
     ];
+    if (!empty($config['ntfyTopic'])) {
+        $body['env']['NTFY_TOPIC'] = $config['ntfyTopic']; // the pod pushes "ready" there
+    }
     if (!empty($config['image'])) {
         $body['image'] = $config['image']; // the release to run; overrides the template's
     }
@@ -189,13 +201,14 @@ function terminatePod(array $config, string $podId): void
 // Stopping keeps the pod for the next session: it then resumes on the same host with
 // the image cached (seconds instead of minutes), and a stopped pod costs nothing here
 // (no volume disk; the network volume bills either way).
-function stopPod(array $config, string $podId): void
+function stopPod(array $config, string $podId): bool
 {
     [$status] = runpod($config, 'POST', 'pods/' . $podId . '/action', ['action' => 'stop']);
-    if (($status >= 200 && $status < 300) || $status === 409) {
-        return; // 409: not running any more
+    if (($status >= 200 && $status < 300) || $status === 409 || $status === 404) {
+        return true; // 409: not running any more; 404: deleted
     }
     error_log("runpod.php: could not stop pod $podId; its idle watcher has to catch it");
+    return false;
 }
 
 // Resumes our stopped pod. Fails (and the caller creates a new pod) when its host has no
@@ -233,15 +246,19 @@ function checkStartRate(int $now): void
 
 // --- request checks -------------------------------------------------------------
 
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$action = (string) ($_GET['action'] ?? '');
+$isWebhook = in_array($action, WEBHOOK_ACTIONS, true);
+
+// The page's requests must come from our own site. Webhooks have no origin; they need the
+// secret instead (checked below, once the settings are read).
 $fetchSite = $_SERVER['HTTP_SEC_FETCH_SITE'] ?? '';
 $originHost = parse_url($_SERVER['HTTP_ORIGIN'] ?? '', PHP_URL_HOST) ?: '';
-if ($fetchSite !== 'same-origin' && !in_array($originHost, ALLOWED_HOSTS, true)) {
+if (!$isWebhook && $fetchSite !== 'same-origin' && !in_array($originHost, ALLOWED_HOSTS, true)) {
     fail(403, 'Requests are only accepted from diffusionlab.de');
 }
 
-$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
-$action = (string) ($_GET['action'] ?? '');
-$allowed = ['start' => 'POST', 'status' => 'GET', 'stop' => 'POST'];
+$allowed = ['start' => 'POST', 'status' => 'GET', 'stop' => 'POST', 'warm' => 'POST', 'shutdown' => 'POST'];
 if (!isset($allowed[$action])) {
     fail(404, 'Unknown action');
 }
@@ -266,7 +283,19 @@ if ($session !== '' && !preg_match(SESSION_PATTERN, $session)) {
     fail(400, 'Invalid session');
 }
 
+$size = (string) ($_GET['size'] ?? '512');
+if (!in_array($size, SIZES, true)) {
+    fail(400, 'Size must be 512, 768 or 1024');
+}
+
 $config = loadConfig();
+if ($isWebhook) {
+    // No secret configured = webhooks are off
+    $secret = (string) ($config['webhookSecret'] ?? '');
+    if (strlen($secret) < 32 || !hash_equals($secret, (string) ($_SERVER['HTTP_X_WEBHOOK_KEY'] ?? ''))) {
+        fail(403, 'Not allowed');
+    }
+}
 $maxSessionSeconds = 60 * (int) ($config['maxSessionMinutes'] ?? DEFAULT_MAX_SESSION_MINUTES);
 
 // Everything below runs under one lock on the state file, so two visitors can't
@@ -300,8 +329,10 @@ $clients = array_filter(
 // old one), so the earliest session still polling has the GPU and the others queue. A
 // queued session gets no token, so it can't connect and knock the active one off.
 
-if ($action === 'start') {
-    if ($session === '') {
+// start: a visitor's page joins. warm: the same pod handling, but nobody joins the queue.
+if ($action === 'start' || $action === 'warm') {
+    $warm = $action === 'warm';
+    if (!$warm && $session === '') {
         $session = bin2hex(random_bytes(16));
     }
     $running = false;
@@ -316,21 +347,24 @@ if ($action === 'start') {
         } elseif ($status !== 404 && $podStatus === 'EXITED') {
             checkStartRate($now);
             $rateChecked = true;
-            if (resumePod($config, $pod)) {
+            // A stopped pod keeps the size it was created with, so a warm-up for another size replaces it
+            $otherSize = $warm && (string) ($pod['env']['START_SIZE'] ?? '512') !== $size;
+            if (!$otherSize && resumePod($config, $pod)) {
                 $state['startedAt'] = $now;
                 $running = true;
             } else {
-                terminatePod($config, $podId); // no GPU on its host, or an outdated image
+                terminatePod($config, $podId); // no GPU on its host, outdated image or other size
             }
         } elseif ($status !== 404) {
             terminatePod($config, $podId); // ERROR / TERMINATED
         }
     }
+    $joined = $running && empty($rateChecked); // it was already running
     if (!$running) {
         if (!$rateChecked) {
             checkStartRate($now);
         }
-        $podId = createPod($config) ?? '';
+        $podId = createPod($config, $size) ?? '';
         if ($podId === '') {
             $saveState([]);
             fail(503, 'No GPU available right now, please try again later');
@@ -338,10 +372,32 @@ if ($action === 'start') {
         $state = ['podId' => $podId, 'startedAt' => $now];
         $clients = [];
     }
-    $clients[$session] = $now;
+    if (!$warm) {
+        $clients[$session] = $now;
+    }
     $state['clients'] = $clients;
     $saveState($state);
-    respond(200, ['success' => true, 'state' => 'starting', 'session' => $session]);
+    if (!$warm) {
+        respond(200, ['success' => true, 'state' => 'starting', 'session' => $session]);
+    }
+    if ($joined && podHealth($config, $podId)[0]) {
+        respond(200, ['success' => true, 'state' => 'ready', 'message' => 'GPU is already ready']);
+    }
+    respond(200, ['success' => true, 'state' => 'starting', 'message' => 'GPU is starting, a notification follows']);
+}
+
+if ($action === 'shutdown') {
+    if ($podId === '') {
+        respond(200, ['success' => true, 'state' => 'stopped', 'message' => 'GPU is not running']);
+    }
+    if ($clients !== [] && ($_GET['force'] ?? '') !== '1') {
+        respond(409, ['success' => false, 'error' => 'GPU is in use', 'message' => 'GPU is in use, not stopped']);
+    }
+    if (!stopPod($config, $podId)) {
+        fail(502, 'Could not stop the GPU');
+    }
+    $saveState(['podId' => $podId, 'startedAt' => null, 'clients' => []]);
+    respond(200, ['success' => true, 'state' => 'stopped', 'message' => 'GPU stopped']);
 }
 
 if ($action === 'stop') {

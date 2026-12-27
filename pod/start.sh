@@ -75,6 +75,7 @@ unpack() {
 
 gpu="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+|-+$//g' || true)"
 size="$(sed -nE 's/^width: *([0-9]+).*/\1/p' /app/config.yaml | head -1)"
+case "${START_SIZE:-}" in 512|768|1024) size="$START_SIZE" ;; esac  # server.py loads this size first
 ENGINE_ARCHIVE="$GLOBAL/engines/${gpu}-${size:-512}.tar"
 
 t0=$(date +%s)

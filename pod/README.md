@@ -120,7 +120,38 @@ Takeaways:
 - A failed load now deletes the pod after 2 minutes; before, a pod stuck in `error` never
   counted as idle and would have run until the 60-minute limit.
 
-## Operating it
+## Cold start timing (2026-12-27, fresh pod, RTX 4090, global volume, image sha-617fc72)
+| Step | Seconds after create |
+|---|---|
+| `/health` answers, unpacking starts | ~17-25 |
+| environment unpacked (6.6 GB archive) | 64 |
+| 512 engines unpacked (5.9 GB) | 83 |
+| models unpacked (27 GB `hub.tar`), the slowest | 174 |
+| ready | 196 |
+
+- Switching the ready pod to 1024 took 67 s more; VRAM 23 of 24 GB.
+- At 1024 an in-pod test client got 11.9 changed frames/s. The client shared the pod's CPU, so
+  treat this as a rough figure, not the visitor's frame rate.
+- Boot times vary a lot between hosts (the same environment archive took 47 s and 110 s), so
+  compare archives on one pod, not between boots.
+- A smaller model archive is saved as `hf/hub-trim.tar` (16.8 GB: fp16 UNet and text_encoder_2,
+  empty placeholder for the unused IP-Adapter `.bin`). It boots, but is **not in use**. Copied
+  on the same pod: 52 s against 98 s for `hub.tar`.
+
+## Warm-up webhook and push (Apple Shortcuts)
+Settings (both optional, in `.env` or the GitHub `production` environment secrets):
+`RUNPOD_WEBHOOK_SECRET` (`openssl rand -hex 32`) and `NTFY_TOPIC` (`openssl rand -hex 16`).
+Install the ntfy app on the phone and subscribe to the topic.
+
+In Shortcuts, add "Get Contents of URL" (method POST, header `X-Webhook-Key: <secret>`), then
+"Get Dictionary Value" `message` and "Show Notification":
+- Warm: `https://diffusionlab.de/api/runpod.php?action=warm&size=1024` (512, 768 or 1024)
+- Stop: `https://diffusionlab.de/api/runpod.php?action=shutdown` (add `&force=1` if in use)
+
+The pod pushes "GPU ready" (tap opens the site at that size) or "failed to load". It also does so
+when a visitor starts the GPU. A ready pod stops after 5 min unused. To replace a leaked secret,
+change it and deploy.
+
 - **Storage: a global volume, no monthly cost while unused.** The old 80 GB network volume billed
   about $7/month around the clock. Now everything big is an archive on a RunPod *global volume*
   (free up to 100 GB per account), mounted at `/global`: `envs/env-<release>.tar.zst`,

@@ -19,9 +19,12 @@ RUNPOD_API_KEY is unset, so callers can skip the upload.
   RUNPOD_CLOUD                optional, SECURE (default) or COMMUNITY
   RUNPOD_PORT                 optional, the pod's HTTP port (default 8000)
   RUNPOD_MAX_SESSION_MINUTES  optional, hard limit per pod (default 60)
+  RUNPOD_WEBHOOK_SECRET       optional, min. 32 characters; enables the warm/shutdown webhooks
+  NTFY_TOPIC                  optional, 16-64 of A-Z a-z 0-9 _ -; the pod pushes "ready" to ntfy.sh
 """
 import json
 import os
+import re
 import sys
 
 
@@ -40,7 +43,16 @@ def main():
     if len(os.environ["RUNPOD_TOKEN_SECRET"]) < 32:
         sys.exit("RUNPOD_TOKEN_SECRET must be at least 32 characters (try: openssl rand -hex 32)")
 
+    webhook_secret = os.environ.get("RUNPOD_WEBHOOK_SECRET", "")
+    if webhook_secret and len(webhook_secret) < 32:
+        sys.exit("RUNPOD_WEBHOOK_SECRET must be at least 32 characters (try: openssl rand -hex 32)")
+    ntfy_topic = os.environ.get("NTFY_TOPIC", "")
+    if ntfy_topic and not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", ntfy_topic):
+        sys.exit("NTFY_TOPIC must be 16-64 characters of A-Z a-z 0-9 _ - (try: openssl rand -hex 16)")
+
     config = {
+        "webhookSecret": webhook_secret,
+        "ntfyTopic": ntfy_topic,
         "apiKey": os.environ["RUNPOD_API_KEY"],
         "tokenSecret": os.environ["RUNPOD_TOKEN_SECRET"],
         "templateId": os.environ["RUNPOD_TEMPLATE_ID"],
