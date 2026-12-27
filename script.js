@@ -10703,6 +10703,89 @@ document.addEventListener('DOMContentLoaded', () => {
     // Wait a bit for the main app to initialize
 });
 
+
+// Tooltips: one floating layer on <body>, so no panel can clip them and they sit in
+// front of everything. Desktop shows them on hover/focus; on touch a tap on the (i)
+// icon toggles one, and a tap anywhere else (or a few seconds) closes it.
+function initTooltipLayer() {
+    const layer = document.createElement('div');
+    layer.id = 'tooltipLayer';
+    layer.setAttribute('role', 'tooltip');
+    document.body.appendChild(layer);
+
+    let current = null;
+    let hideTimer = null;
+
+    function textOf(host) {
+        const el = host.querySelector('.tooltiptext');
+        return el ? el.textContent.trim() : '';
+    }
+
+    function place(host) {
+        const margin = 8, gap = 8;
+        const r = host.getBoundingClientRect();
+        const w = layer.offsetWidth, h = layer.offsetHeight;
+        const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+        let top = r.top - h - gap;                 // above the target
+        if (top < margin) top = r.bottom + gap;    // no room above: below
+        top = Math.max(margin, Math.min(top, vh - h - margin));
+        let left = r.left + r.width / 2 - w / 2;
+        left = Math.max(margin, Math.min(left, vw - w - margin));
+        layer.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+    }
+
+    function show(host, autoHideMs) {
+        const text = textOf(host);
+        if (!text) return;
+        clearTimeout(hideTimer);
+        current = host;
+        layer.textContent = text;
+        place(host);
+        layer.classList.add('visible');
+        if (autoHideMs) hideTimer = setTimeout(hide, autoHideMs);
+    }
+
+    function hide() {
+        clearTimeout(hideTimer);
+        current = null;
+        layer.classList.remove('visible');
+    }
+
+    const hostOf = (target) => target.closest && target.closest('.tooltip');
+
+    // Mouse
+    document.addEventListener('mouseover', (e) => {
+        if (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return;
+        const host = hostOf(e.target);
+        if (host && host !== current) show(host);
+    });
+    document.addEventListener('mouseout', (e) => {
+        const host = hostOf(e.target);
+        if (host && host === current && !host.contains(e.relatedTarget)) hide();
+    });
+    document.addEventListener('focusin', (e) => { const h = hostOf(e.target); if (h) show(h); });
+    document.addEventListener('focusout', hide);
+
+    // Touch: the icon shows its tooltip instead of triggering the row it sits in
+    const onIcon = (e) => e.target.closest && e.target.closest('.info-icon');
+    document.addEventListener('touchstart', (e) => {
+        const icon = onIcon(e);
+        if (!icon) { hide(); return; }
+        e.stopPropagation();
+        e.preventDefault();
+        const host = hostOf(icon);
+        if (host === current) hide(); else show(host, 5000);
+    }, { capture: true, passive: false });
+    document.addEventListener('click', (e) => { if (onIcon(e)) e.stopPropagation(); }, true);
+
+    // Keep it attached to its target if the page moves under it
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+}
+
+if (document.body) initTooltipLayer();
+else document.addEventListener('DOMContentLoaded', initTooltipLayer);
+
 // Cleanup video recording and camera when page is closed
 window.addEventListener('beforeunload', () => {
     if (videoRecorder.isRecording) {
