@@ -9200,9 +9200,8 @@ const STORAGE_KEYS = {
     OVERLAY_LAYOUT: STORAGE_PREFIX + 'overlayLayout',
     CAMERA_LAYERS: STORAGE_PREFIX + 'cameraLayers',
     CAMERA_CHOICE: STORAGE_PREFIX + 'cameraChoice',  // 'yes' / 'no', asked once on the first start
-    REMOTE_CHOICE: STORAGE_PREFIX + 'remoteChoice',  // 'yes' / 'no', asked once before connecting
-    REMOTE_AUTO: STORAGE_PREFIX + 'remoteAuto',      // true = connect without asking
-    REMOTE_PROMPT: STORAGE_PREFIX + 'remotePrompt',  // false = never show the remote control popup
+    REMOTE_CONTROL: STORAGE_PREFIX + 'remoteControl', // true = connect to the local helper app (Telegram / TouchOSC)
+    REMOTE_CHOICE: STORAGE_PREFIX + 'remoteChoice',   // legacy 'yes' from the old popup; counts as on
     POD_SESSION: STORAGE_PREFIX + 'podSession'       // this browser's id at api/runpod.php
 };
 
@@ -9698,7 +9697,6 @@ function answerCameraIntro(useCamera) {
         const panel = document.getElementById('controlPanel');
         if (panel && !panel.classList.contains('collapsed')) togglePanel();
     }, 1000);
-    setTimeout(offerRemoteControl, 2000);
 }
 
 // Welcome overlay functions
@@ -10678,56 +10676,31 @@ function updateOSCStatus(status, ip) {
 
 // Remote control (Telegram bot, TouchOSC) goes through local-osc-server.js on the
 // visitor's computer. Reaching it makes Chrome ask for access to apps on this device,
-// so the public page asks once first; a copy opened from localhost connects directly.
+// so on the public page it only connects once the Settings toggle is on (an earlier
+// "Connect" answer to the old popup counts as on); a copy opened from localhost
+// connects directly.
+function remoteControlEnabled() {
+    const saved = loadFromLocalStorage(STORAGE_KEYS.REMOTE_CONTROL, null);
+    if (saved !== null) return saved === true;
+    return loadFromLocalStorage(STORAGE_KEYS.REMOTE_CHOICE, null) === 'yes';
+}
+
 function offerRemoteControl() {
     const isLocalPage = ['localhost', '127.0.0.1'].includes(location.hostname);
-    const choice = loadFromLocalStorage(STORAGE_KEYS.REMOTE_CHOICE, null);
-    if (isLocalPage || choice === 'yes' || remoteAutoEnabled()) initOSCConnection();
-    // Not on top of the camera question; answering it offers this again
-    else if (choice !== 'no' && remotePromptEnabled() && document.getElementById('cameraIntroOverlay').style.display !== 'flex')
-        document.getElementById('remoteIntro').classList.add('visible');
+    if (isLocalPage || remoteControlEnabled()) initOSCConnection();
 }
 
-function remoteAutoEnabled() {
-    return loadFromLocalStorage(STORAGE_KEYS.REMOTE_AUTO, false) === true;
-}
-
-// Settings toggle: accept the remote control connection automatically, no popup.
-function toggleRemoteAuto() {
-    const enabled = !remoteAutoEnabled();
-    saveToLocalStorage(STORAGE_KEYS.REMOTE_AUTO, enabled);
-    updateToggle('remoteAutoToggle', enabled);
-    if (enabled) answerRemoteIntro(true);
-}
-
-function remotePromptEnabled() {
-    return loadFromLocalStorage(STORAGE_KEYS.REMOTE_PROMPT, true) !== false;
-}
-
-// Settings toggle: show the remote control popup or not. Turning it back on also
-// forgets an earlier "Not now" so the popup can return.
-function toggleRemotePrompt() {
-    const enabled = !remotePromptEnabled();
-    saveToLocalStorage(STORAGE_KEYS.REMOTE_PROMPT, enabled);
-    if (enabled) saveToLocalStorage(STORAGE_KEYS.REMOTE_CHOICE, null);
-    else document.getElementById('remoteIntro').classList.remove('visible');
-    updateToggle('remotePromptToggle', enabled);
+function toggleRemoteControl() {
+    const enabled = !remoteControlEnabled();
+    saveToLocalStorage(STORAGE_KEYS.REMOTE_CONTROL, enabled);
+    updateToggle('remoteControlToggle', enabled);
+    if (enabled) { if (!oscWebSocket) initOSCConnection(); }
+    else if (oscWebSocket) oscWebSocket.close();
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    updateToggle('remotePromptToggle', remotePromptEnabled());
-    updateToggle('remoteAutoToggle', remoteAutoEnabled());
-});
-
-function answerRemoteIntro(connect) {
-    saveToLocalStorage(STORAGE_KEYS.REMOTE_CHOICE, connect ? 'yes' : 'no');
-    document.getElementById('remoteIntro').classList.remove('visible');
-    if (connect) initOSCConnection();
-}
-
-document.addEventListener('DOMContentLoaded', () => {
+    updateToggle('remoteControlToggle', remoteControlEnabled());
     // Wait a bit for the main app to initialize
-    setTimeout(offerRemoteControl, 2000);
 });
 
 // Cleanup video recording and camera when page is closed
