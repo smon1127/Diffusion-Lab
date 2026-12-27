@@ -25,6 +25,8 @@ SD_CONFIG (StreamDiffusion YAML, default /app/config.yaml; in its engine_dir "{g
 the GPU model and "{size}" the image size, e.g. /workspace/engines/nvidia-geforce-rtx-4090/512,
 because TensorRT engines are built for one GPU type and, with cached attention, one size),
 DISABLE_SELF_STOP=1 for tests.
+START_SIZE (512/768/1024) picks the size loaded at boot. With NTFY_TOPIC set, a push goes to
+ntfy.sh/<topic> when the models are ready or failed to load.
 """
 import asyncio
 import base64
@@ -40,6 +42,7 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.request
 import uuid
 import warnings
 from fractions import Fraction
@@ -73,6 +76,9 @@ MAX_PARAMS_BYTES = 2 * 1024 * 1024  # room for one downscaled style image as a d
 MAX_STYLE_IMAGE_BYTES = 1024 * 1024
 ALLOWED_SIZES = ("512", "768", "1024")  # the page's STREAM_RESOLUTIONS
 LOAD_ERROR_GRACE_SECONDS = 120
+# Anyone who knows an ntfy.sh topic can read it: require a long one and never send the pod URL or a token
+NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "")
+SITE_URL = "https://diffusionlab.de/"
 # Global volume (archives only; see start.sh): engines are fetched from / saved to
 # GLOBAL_DIR/engines/<gpu>-<size>.tar, because a global volume is object storage and nothing runs from it
 GLOBAL_DIR = os.environ.get("GLOBAL_DIR", "/global")
@@ -248,7 +254,8 @@ class Engine:
         config["output_type"] = "np"
         gpu = self.gpu = re.sub(r"[^a-z0-9]+", "-", torch.cuda.get_device_name().lower()).strip("-")
         self.engine_dirs = str(config.get("engine_dir", "/workspace/engines/{gpu}/{size}")).replace("{gpu}", gpu)
-        size = int(config.get("width", 512))
+        start_size = os.environ.get("START_SIZE", "")
+        size = int(start_size if start_size in ALLOWED_SIZES else config.get("width", 512))
         state["stage"] = self.build_stage(size, "loading models")
         log.info("GPU %s, engines in %s (%s)", gpu, self.engine_dir(size), "cached" if self.has_engines(size) else "building")
         self.config = config
@@ -626,6 +633,24 @@ async def watchdog(_app):
     task.cancel()
 
 
+def notify(message: str, click: str):
+    """Best-effort push through ntfy.sh, in its own thread so it never delays the engine."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", NTFY_TOPIC):
+        return
+
+    def send():
+        request = urllib.request.Request(
+            "https://ntfy.sh/" + NTFY_TOPIC, data=message.encode(),
+            headers={"Title": "Diffusion Lab", "Priority": "high", "Click": click},
+        )
+        try:
+            urllib.request.urlopen(request, timeout=10).close()
+        except OSError as exc:
+            log.warning("push failed: %s", type(exc).__name__)  # the topic stays out of the log
+
+    threading.Thread(target=send, daemon=True).start()
+
+
 def main():
     if not TOKEN_SECRET:
         raise SystemExit("TOKEN_SECRET is not set")
@@ -636,7 +661,9 @@ def main():
         except Exception:
             log.exception("model load failed")
             state["stage"] = "error"
+            notify("The GPU failed to load", SITE_URL)
             return
+        notify(f"GPU ready ({engine.width} x {engine.width})", f"{SITE_URL}?size={engine.width}")
         engine.run()
 
     threading.Thread(target=load_and_run, daemon=True).start()
