@@ -9201,6 +9201,7 @@ const STORAGE_KEYS = {
     CAMERA_LAYERS: STORAGE_PREFIX + 'cameraLayers',
     CAMERA_CHOICE: STORAGE_PREFIX + 'cameraChoice',  // 'yes' / 'no', asked once on the first start
     REMOTE_CHOICE: STORAGE_PREFIX + 'remoteChoice',  // 'yes' / 'no', asked once before connecting
+    REMOTE_AUTO: STORAGE_PREFIX + 'remoteAuto',      // true = connect without asking
     REMOTE_PROMPT: STORAGE_PREFIX + 'remotePrompt',  // false = never show the remote control popup
     POD_SESSION: STORAGE_PREFIX + 'podSession'       // this browser's id at api/runpod.php
 };
@@ -10681,10 +10682,22 @@ function updateOSCStatus(status, ip) {
 function offerRemoteControl() {
     const isLocalPage = ['localhost', '127.0.0.1'].includes(location.hostname);
     const choice = loadFromLocalStorage(STORAGE_KEYS.REMOTE_CHOICE, null);
-    if (isLocalPage || choice === 'yes') initOSCConnection();
+    if (isLocalPage || choice === 'yes' || remoteAutoEnabled()) initOSCConnection();
     // Not on top of the camera question; answering it offers this again
     else if (choice !== 'no' && remotePromptEnabled() && document.getElementById('cameraIntroOverlay').style.display !== 'flex')
         document.getElementById('remoteIntro').classList.add('visible');
+}
+
+function remoteAutoEnabled() {
+    return loadFromLocalStorage(STORAGE_KEYS.REMOTE_AUTO, false) === true;
+}
+
+// Settings toggle: accept the remote control connection automatically, no popup.
+function toggleRemoteAuto() {
+    const enabled = !remoteAutoEnabled();
+    saveToLocalStorage(STORAGE_KEYS.REMOTE_AUTO, enabled);
+    updateToggle('remoteAutoToggle', enabled);
+    if (enabled) answerRemoteIntro(true);
 }
 
 function remotePromptEnabled() {
@@ -10701,7 +10714,10 @@ function toggleRemotePrompt() {
     updateToggle('remotePromptToggle', enabled);
 }
 
-document.addEventListener('DOMContentLoaded', () => updateToggle('remotePromptToggle', remotePromptEnabled()));
+document.addEventListener('DOMContentLoaded', () => {
+    updateToggle('remotePromptToggle', remotePromptEnabled());
+    updateToggle('remoteAutoToggle', remoteAutoEnabled());
+});
 
 function answerRemoteIntro(connect) {
     saveToLocalStorage(STORAGE_KEYS.REMOTE_CHOICE, connect ? 'yes' : 'no');
