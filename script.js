@@ -9201,6 +9201,7 @@ const STORAGE_KEYS = {
     CAMERA_LAYERS: STORAGE_PREFIX + 'cameraLayers',
     CAMERA_CHOICE: STORAGE_PREFIX + 'cameraChoice',  // 'yes' / 'no', asked once on the first start
     REMOTE_CHOICE: STORAGE_PREFIX + 'remoteChoice',  // 'yes' / 'no', asked once before connecting
+    REMOTE_PROMPT: STORAGE_PREFIX + 'remotePrompt',  // false = never show the remote control popup
     POD_SESSION: STORAGE_PREFIX + 'podSession'       // this browser's id at api/runpod.php
 };
 
@@ -10682,9 +10683,25 @@ function offerRemoteControl() {
     const choice = loadFromLocalStorage(STORAGE_KEYS.REMOTE_CHOICE, null);
     if (isLocalPage || choice === 'yes') initOSCConnection();
     // Not on top of the camera question; answering it offers this again
-    else if (choice !== 'no' && document.getElementById('cameraIntroOverlay').style.display !== 'flex')
+    else if (choice !== 'no' && remotePromptEnabled() && document.getElementById('cameraIntroOverlay').style.display !== 'flex')
         document.getElementById('remoteIntro').classList.add('visible');
 }
+
+function remotePromptEnabled() {
+    return loadFromLocalStorage(STORAGE_KEYS.REMOTE_PROMPT, true) !== false;
+}
+
+// Settings toggle: show the remote control popup or not. Turning it back on also
+// forgets an earlier "Not now" so the popup can return.
+function toggleRemotePrompt() {
+    const enabled = !remotePromptEnabled();
+    saveToLocalStorage(STORAGE_KEYS.REMOTE_PROMPT, enabled);
+    if (enabled) saveToLocalStorage(STORAGE_KEYS.REMOTE_CHOICE, null);
+    else document.getElementById('remoteIntro').classList.remove('visible');
+    updateToggle('remotePromptToggle', enabled);
+}
+
+document.addEventListener('DOMContentLoaded', () => updateToggle('remotePromptToggle', remotePromptEnabled()));
 
 function answerRemoteIntro(connect) {
     saveToLocalStorage(STORAGE_KEYS.REMOTE_CHOICE, connect ? 'yes' : 'no');

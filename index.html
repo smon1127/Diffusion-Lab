@@ -4498,6 +4498,18 @@
                             </div>
                         </div>
                         
+                        <!-- Remote control popup toggle -->
+                        <div class="control-item">
+                            <div class="toggle-container" onclick="toggleRemotePrompt()" ontouchstart="toggleRemotePrompt(); event.preventDefault();">
+                                <span>Remote Control Popup <div class="tooltip"><span class="info-icon">i</span>
+                                    <span class="tooltiptext">Ask about connecting TouchOSC / Telegram on startup</span>
+                                </div></span>
+                                <div class="toggle-switch active" id="remotePromptToggle">
+                                    <div class="toggle-handle"></div>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- Telegram Integration Toggle -->
                         <div class="control-item">
                             <div class="toggle-container" onclick="toggleTelegramReceive()" ontouchstart="toggleTelegramReceive(); event.preventDefault();">
