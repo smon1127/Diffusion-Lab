@@ -12,7 +12,10 @@ RUNPOD_API_KEY is unset, so callers can skip the upload.
                               stopped pod with another image is replaced, not resumed)
   RUNPOD_GPU_IDS              comma-separated GPU type ids, tried in order
   RUNPOD_DATA_CENTER_IDS      optional, comma-separated
-  RUNPOD_NETWORK_VOLUME_ID    optional, mounted at /workspace
+  RUNPOD_GLOBAL_VOLUME_ID     optional, mounted at /global (archives the pod unpacks at boot; wins
+                              over RUNPOD_NETWORK_VOLUME_ID)
+  RUNPOD_NETWORK_VOLUME_ID    optional, the older network volume, mounted at /workspace
+  RUNPOD_CONTAINER_DISK_GB    optional, the pod's disk in GB (80 for the global-volume setup)
   RUNPOD_CLOUD                optional, SECURE (default) or COMMUNITY
   RUNPOD_PORT                 optional, the pod's HTTP port (default 8000)
   RUNPOD_MAX_SESSION_MINUTES  optional, hard limit per pod (default 60)
@@ -44,7 +47,9 @@ def main():
         "image": os.environ.get("RUNPOD_IMAGE", ""),
         "gpuIds": env_list("RUNPOD_GPU_IDS"),
         "dataCenterIds": env_list("RUNPOD_DATA_CENTER_IDS"),
+        "globalVolumeId": os.environ.get("RUNPOD_GLOBAL_VOLUME_ID", ""),
         "networkVolumeId": os.environ.get("RUNPOD_NETWORK_VOLUME_ID", ""),
+        "containerDiskGb": int(os.environ.get("RUNPOD_CONTAINER_DISK_GB") or 0),
         "cloud": os.environ.get("RUNPOD_CLOUD") or "SECURE",
         "port": int(os.environ.get("RUNPOD_PORT") or 8000),
         "maxSessionMinutes": int(os.environ.get("RUNPOD_MAX_SESSION_MINUTES") or 60),

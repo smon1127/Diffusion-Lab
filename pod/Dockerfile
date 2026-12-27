@@ -3,11 +3,11 @@
 #
 # Deliberately small (well under 1 GB): pulling the old 11 GB image took ~6.5 min on every
 # machine new to it, and RunPod rarely gives us the same machine twice. Everything heavy
-# lives on the network volume instead:
-#   /workspace/envs/env-<release>.tar.zst  the Python environment (built by install-env.sh,
-#                                          unpacked by start.sh)
-#   /workspace/hf                          the models
-#   /workspace/engines/<gpu>               TensorRT engines, one set per GPU type
+# lives on the global volume (mounted at /global) as archives that start.sh unpacks to the
+# container disk (/workspace) in parallel:
+#   /global/envs/env-<release>.tar.zst     the Python environment (built by install-env.sh)
+#   /global/hf/hub.tar                     the models (the Hugging Face cache)
+#   /global/engines/<gpu>-<size>.tar       TensorRT engines, one archive per GPU type and size
 FROM nvidia/cuda:12.8.1-base-ubuntu22.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
