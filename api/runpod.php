@@ -120,7 +120,7 @@ function podUrl(array $config, string $podId): string
     return 'https://' . $podId . '-' . (int) ($config['port'] ?? 8000) . '.proxy.runpod.net';
 }
 
-// Asks the pod itself whether the models are loaded: [ready, stage]. The proxy answers
+// Asks the pod itself whether the models are loaded: [ready, stage, size]. The proxy answers
 // 502/404 while the container boots.
 function podHealth(array $config, string $podId): array
 {
@@ -136,11 +136,12 @@ function podHealth(array $config, string $podId): array
     curl_close($curl);
     $health = is_string($response) ? json_decode($response, true) : null;
     if ($status !== 200 || !is_array($health)) {
-        return [false, 'starting server'];
+        return [false, 'starting server', null];
     }
     // Only pass on a short, plain stage label (it is shown in the warm-up overlay)
     $stage = preg_replace('/[^a-zA-Z0-9 ,.()-]/', '', substr((string) ($health['stage'] ?? ''), 0, 80));
-    return [($health['ready'] ?? false) === true, $stage];
+    $size = (string) ($health['size'] ?? '');
+    return [($health['ready'] ?? false) === true, $stage, in_array($size, SIZES, true) ? (int) $size : null];
 }
 
 function createPod(array $config, string $size = '512'): ?string
@@ -452,13 +453,16 @@ if ($podStatus === 'EXITED') {
     $result['state'] = $podStatus === 'ERROR' ? 'error' : 'stopped';
 } elseif ($podStatus !== 'RUNNING' || empty($pod['runtime'])) {
     $result['state'] = 'starting';
-} elseif (!([$ready, $stage] = podHealth($config, $podId))[0]) {
+} elseif (!([$ready, $stage, $podSize] = podHealth($config, $podId))[0]) {
     $result['state'] = $stage === 'error' ? 'error' : 'loading';
     $result['stage'] = $stage;
 } else {
     $result['state'] = 'ready';
     $result['podUrl'] = podUrl($config, $podId);
     $result['token'] = issueToken($config['tokenSecret'], $podId);
+    if ($podSize !== null) {
+        $result['size'] = $podSize; // older pod images don't report it
+    }
 }
 $saveState($state);
 respond(200, $result);

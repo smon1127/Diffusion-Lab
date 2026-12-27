@@ -1364,7 +1364,19 @@ function updateStyleWeightType() {
     saveConfig();
 }
 
+// Set once the visitor picks a size here; until then Start takes a running GPU's size
+let sizePickedByVisitor = false;
+
+function adoptPodSize(size) {
+    if (sizePickedByVisitor || !STREAM_RESOLUTIONS.includes(size) || size === getStreamResolution()) return;
+    config.WIDTH = size;
+    config.HEIGHT = size;
+    updateModelControls();
+    if (streamInput.canvas) ensureStreamInputCanvas();
+}
+
 function updateResolution() {
+    sizePickedByVisitor = true;
     const select = document.getElementById('resolutionSelect');
     const size = getStreamResolution(Number(select.value));
     config.WIDTH = size;
@@ -6151,6 +6163,7 @@ async function waitForPod() {
             rememberPodStatus(status);
             streamState.podUrl = status.podUrl;
             streamState.token = status.token;
+            adoptPodSize(status.size); // no 1-2 min switch for a GPU already running at another size
             addStreamEventToDebug({ type: 'pod_ready', uptime: status.uptime });
             return;
         }
