@@ -634,12 +634,13 @@ async def watchdog(_app):
     task.cancel()
 
 
-cost_per_hour = 0.0  # this pod's price, for the "stopped" push; 0 = unknown
+cost_per_hour = 0.0  # this pod's price, for the pushes; 0 = unknown
+server_info = ""     # GPU, price, data center and pod name, appended to the pushes
 
 
-def fetch_cost():
-    """Asks RunPod what this pod costs (the price depends on which GPU type was free)."""
-    global cost_per_hour
+def fetch_pod_info():
+    """Asks RunPod about this pod: which GPU type was free decides the price."""
+    global cost_per_hour, server_info
     key = os.environ.get("RUNPOD_API_KEY")
     if not key or POD_ID == "local":
         return
@@ -649,9 +650,19 @@ def fetch_cost():
     )
     try:
         with urllib.request.urlopen(request, timeout=10) as response:
-            cost_per_hour = float(json.load(response).get("cost") or 0)
+            pod = json.load(response)
+        cost_per_hour = float(pod.get("cost") or 0)
+        gpu = str((pod.get("gpu") or {}).get("id") or "").removeprefix("NVIDIA ").removeprefix("GeForce ")
+        price = f"${cost_per_hour:.2f}/h" if cost_per_hour > 0 else ""
+        # No pod id or address: anyone who knows the ntfy topic reads these messages
+        parts = " · ".join(p for p in (gpu, price, pod.get("dataCenterId")) if p)
+        server_info = "\n".join(p for p in (parts, pod.get("name")) if p)
     except (OSError, ValueError, TypeError, AttributeError) as exc:
-        log.warning("could not read the pod price: %s", type(exc).__name__)
+        log.warning("could not read the pod details: %s", type(exc).__name__)
+
+
+def with_server_info(message: str) -> str:
+    return f"{message}\n{server_info}" if server_info else message
 
 
 def session_summary(seconds: float, per_hour: float) -> str:
@@ -662,7 +673,7 @@ def session_summary(seconds: float, per_hour: float) -> str:
 
 async def notify_stopped(_app):
     # Runs on SIGTERM, so it covers every way of stopping: idle, the webhook, the time limit
-    thread = notify(session_summary(time.monotonic() - BOOT, cost_per_hour), SITE_URL)
+    thread = notify(with_server_info(session_summary(time.monotonic() - BOOT, cost_per_hour)), SITE_URL)
     if thread:
         thread.join(4)  # the container is killed soon after SIGTERM
 
@@ -699,11 +710,12 @@ def main():
             state["stage"] = "error"
             notify("The GPU failed to load", SITE_URL)
             return
-        notify(f"GPU ready ({engine.width} x {engine.width})", f"{SITE_URL}?size={engine.width}")
+        ready = with_server_info(f"GPU ready ({engine.width} x {engine.width})")
+        notify(ready, f"{SITE_URL}?size={engine.width}")
         engine.run()
 
     threading.Thread(target=load_and_run, daemon=True).start()
-    threading.Thread(target=fetch_cost, daemon=True).start()
+    threading.Thread(target=fetch_pod_info, daemon=True).start()
     app = web.Application(middlewares=[cors_and_auth], client_max_size=MAX_PARAMS_BYTES)
     app.router.add_get("/health", health)
     app.router.add_post("/whip", whip_post)
