@@ -134,9 +134,9 @@ Takeaways:
   treat this as a rough figure, not the visitor's frame rate.
 - Boot times vary a lot between hosts (the same environment archive took 47 s and 110 s), so
   compare archives on one pod, not between boots.
-- A smaller model archive is saved as `hf/hub-trim.tar` (16.8 GB: fp16 UNet and text_encoder_2,
-  empty placeholder for the unused IP-Adapter `.bin`). It boots, but is **not in use**. Copied
-  on the same pod: 52 s against 98 s for `hub.tar`.
+- A trimmed model archive (16.8 GB: fp16 UNet and text_encoder_2, empty placeholder for the
+  unused IP-Adapter `.bin`) booted and copied in 52 s against 98 s for `hub.tar`. It was never
+  put into use and has been deleted; rebuild it from these notes if boot time matters.
 
 ## Warm-up webhook and push (Apple Shortcuts)
 Settings (both optional, in `.env` or the GitHub `production` environment secrets):
