@@ -5,6 +5,7 @@ name: Deploy to diffusionlab.de
 #   secrets:   DEPLOY_HOST (e.g. www66.your-server.de), DEPLOY_USER, DEPLOY_PASSWORD
 #              DEPLOY_PATH (web root, e.g. public_html; may also be a variable)
 #              RUNPOD_WEBHOOK_SECRET, NTFY_TOPIC (optional: warm-up webhook and push),
+#              TURN_KEY_ID, TURN_KEY_API_TOKEN (optional: Cloudflare TURN relay),
 #              RUNPOD_API_KEY, RUNPOD_TOKEN_SECRET (optional: with the RUNPOD_* variables
 #                below they become api/.secrets/runpod.json for api/runpod.php)
 #              DEPLOY_KNOWN_HOSTS (sftp only: output of `ssh-keyscan <host>`)
@@ -48,6 +49,8 @@ jobs:
           RUNPOD_TOKEN_SECRET: ${{ secrets.RUNPOD_TOKEN_SECRET }}
           RUNPOD_WEBHOOK_SECRET: ${{ secrets.RUNPOD_WEBHOOK_SECRET }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TURN_KEY_ID: ${{ secrets.TURN_KEY_ID }}
+          TURN_KEY_API_TOKEN: ${{ secrets.TURN_KEY_API_TOKEN }}
           RUNPOD_TEMPLATE_ID: ${{ vars.RUNPOD_TEMPLATE_ID }}
           RUNPOD_IMAGE: ${{ vars.RUNPOD_IMAGE }}
           RUNPOD_GPU_IDS: ${{ vars.RUNPOD_GPU_IDS }}

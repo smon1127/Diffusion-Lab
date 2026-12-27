@@ -174,3 +174,12 @@ change it and deploy.
 - **Safety net:** `tools/runpod-safety-net.py` from cron (every 10 min on the VPS) stops any
   `diffusionlab-*` pod running past `RUNPOD_MAX_SESSION_MINUTES` + 10; log in
   `~/.diffusionlab-safety-net.log`.
+
+## TURN relay
+
+The pod accepts incoming UDP only from an address:port it has already sent to. A browser whose
+network uses another port per destination (mobile carriers, VPN relays) can't connect directly,
+so the page also offers Cloudflare's TURN relay (free up to 1,000 GB a month, then $0.05/GB).
+`api/runpod.php?action=ice` hands the visitor who has the GPU credentials that expire 10 minutes
+after the session limit; the key itself stays on the web server (GitHub secrets `TURN_KEY_ID`,
+`TURN_KEY_API_TOKEN`). The pod needs no change. `?relay=1` on the page forces the relay.
