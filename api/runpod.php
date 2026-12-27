@@ -348,8 +348,8 @@ if ($action === 'start' || $action === 'warm') {
         } elseif ($status !== 404 && $podStatus === 'EXITED') {
             checkStartRate($now);
             $rateChecked = true;
-            // A stopped pod keeps the size it was created with, so a warm-up for another size replaces it
-            $otherSize = $warm && (string) ($pod['env']['START_SIZE'] ?? '512') !== $size;
+            // A stopped pod keeps the size it was created with, so a start for another size replaces it
+            $otherSize = (string) ($pod['env']['START_SIZE'] ?? '512') !== $size;
             if (!$otherSize && resumePod($config, $pod)) {
                 $state['startedAt'] = $now;
                 $running = true;
@@ -443,6 +443,11 @@ $clients[$session] = $now;
 $state['clients'] = $clients;
 $podStatus = (string) ($pod['status'] ?? '');
 $result = ['success' => true, 'uptime' => $now - (int) $state['startedAt'], 'costPerHour' => (float) ($pod['cost'] ?? 0)];
+// While it boots, the size it was created for; once ready, what the pod itself reports
+$bootSize = (string) ($pod['env']['START_SIZE'] ?? '512');
+if (in_array($bootSize, SIZES, true)) {
+    $result['size'] = (int) $bootSize;
+}
 if ($podStatus === 'EXITED') {
     // Stopped itself (idle or time limit): keep it for the next start
     $state = ['podId' => $podId, 'startedAt' => null, 'clients' => []];

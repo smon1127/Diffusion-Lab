@@ -5560,7 +5560,8 @@ const STYLE_IMAGE_MAX_SIZE = 512;            // px; the style image is sent once
 // action: 'start' | 'status' | 'stop'; resolves with the JSON or throws its error text
 async function runpodApi(action, session = streamState.session) {
     const isStatus = action === 'status';
-    const url = `${RUNPOD_API_URL}?action=${action}` + (isStatus ? `&session=${encodeURIComponent(session || '')}` : '');
+    let url = `${RUNPOD_API_URL}?action=${action}` + (isStatus ? `&session=${encodeURIComponent(session || '')}` : '');
+    if (action === 'start') url += `&size=${getStreamResolution()}`; // a new GPU boots at this size
     const response = await fetch(url, isStatus
         ? { cache: 'no-store' }
         : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(session ? { session } : {}) });
@@ -6151,6 +6152,7 @@ async function waitForPod() {
     while (streamState.session === session) {
         const status = await runpodApi('status', session);
         if (streamState.session !== session) break;
+        adoptPodSize(status.size); // the loader shows the GPU's size, and a running GPU isn't switched
         if (status.state === 'queued') {
             // Another visitor has the GPU; we're connected automatically when it frees up
             streamWarmup.startedAt = Date.now(); // the start timeout counts from our turn
@@ -6163,7 +6165,6 @@ async function waitForPod() {
             rememberPodStatus(status);
             streamState.podUrl = status.podUrl;
             streamState.token = status.token;
-            adoptPodSize(status.size); // no 1-2 min switch for a GPU already running at another size
             addStreamEventToDebug({ type: 'pod_ready', uptime: status.uptime });
             return;
         }
