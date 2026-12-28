@@ -301,18 +301,20 @@ function resumePod(array $config, array $pod): bool
     return $status >= 200 && $status < 300;
 }
 
-// Caps pod starts (each one costs money) per visitor and in total
-function checkStartRate(int $now): void
+// Caps pod starts (each one costs money) per visitor and in total. The owner (a caller who has
+// already passed the webhook key check) is only held to the total.
+function checkStartRate(int $now, bool $owner = false): void
 {
     $rates = fopen(RATE_FILE, 'c+');
     if ($rates === false || !flock($rates, LOCK_EX)) {
         fail(503, 'Please try again');
     }
-    $visitor = hash('sha256', $_SERVER['REMOTE_ADDR'] ?? '');
+    // Owner starts are logged apart, so they don't use up the page's limit at the same address
+    $visitor = $owner ? 'owner' : hash('sha256', $_SERVER['REMOTE_ADDR'] ?? '');
     $log = json_decode((string) stream_get_contents($rates), true) ?: [];
     $log = array_values(array_filter($log, fn($entry) => ($entry['t'] ?? 0) > $now - 3600));
     $mine = count(array_filter($log, fn($entry) => ($entry['v'] ?? '') === $visitor));
-    if ($mine >= STARTS_PER_VISITOR_PER_HOUR || count($log) >= STARTS_PER_HOUR) {
+    if ((!$owner && $mine >= STARTS_PER_VISITOR_PER_HOUR) || count($log) >= STARTS_PER_HOUR) {
         fail(429, 'Too many starts, please wait a bit');
     }
     $log[] = ['t' => $now, 'v' => $visitor];
@@ -424,7 +426,7 @@ if ($action === 'start' || $action === 'warm') {
         } elseif (in_array($podStatus, ['RUNNING', 'PROVISIONING', 'STARTING'], true)) {
             $running = true; // join the running pod
         } elseif ($status !== 404 && $podStatus === 'EXITED') {
-            checkStartRate($now);
+            checkStartRate($now, $warm);
             $rateChecked = true;
             // A stopped pod keeps the size it was created with, so a start for another size replaces it
             $otherSize = (string) ($pod['env']['START_SIZE'] ?? '512') !== $size;
@@ -459,7 +461,7 @@ if ($action === 'start' || $action === 'warm') {
                 $saveState($state);
                 respond(200, ['success' => true, 'state' => 'loading', 'message' => "Switching to $size px · 1-2 min"]);
             }
-            checkStartRate($now);
+            checkStartRate($now, $warm);
             $rateChecked = true;
             terminatePod($config, $podId);
             $running = $joined = false;
@@ -467,7 +469,7 @@ if ($action === 'start' || $action === 'warm') {
     }
     if (!$running) {
         if (!$rateChecked) {
-            checkStartRate($now);
+            checkStartRate($now, $warm);
         }
         $createStatus = 0;
         $podId = createPod($config, $size, $createStatus) ?? '';
