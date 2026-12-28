@@ -464,17 +464,17 @@ if ($action === 'check') {
     }
     if ($podStatus === 'ERROR') {
         $up = 'error';
-        $message = 'GPU has an error';
+        $message = 'Error';
     } elseif (!in_array($podStatus, ['RUNNING', 'PROVISIONING', 'STARTING'], true)) {
         $up = 'stopped';
-        $message = 'GPU is off';
+        $message = 'GPU off';
     } elseif ($podStatus !== 'RUNNING' || empty($pod['runtime'])) {
         $up = 'starting';
-        $message = 'GPU is starting';
+        $message = 'Starting';
     } else {
         [$ready, $stage, $podSize] = podHealth($config, $podId);
         $up = $ready ? 'ready' : ($stage === 'error' ? 'error' : 'loading');
-        $message = $ready ? ($inUse ? 'GPU is up and in use' : 'GPU is up') : ($up === 'error' ? 'GPU has an error' : 'GPU is loading: ' . $stage);
+        $message = $ready ? ($inUse ? 'In use' : '') : ($up === 'error' ? 'Error' : 'Loading');
     }
     $result = ['success' => true, 'state' => $up];
     // What is running, what it costs and since when; nothing to report for a GPU that is off
@@ -484,20 +484,16 @@ if ($action === 'check') {
         $outputSize = $podSize ?? (in_array($bootSize, SIZES, true) ? (int) $bootSize : null);
         $cost = (float) ($pod['cost'] ?? 0);
         $result += ['gpu' => $gpu, 'size' => $outputSize, 'costPerHour' => $cost, 'dataCenter' => (string) ($pod['dataCenterId'] ?? '')];
-        $message .= "\n" . implode(' · ', array_filter([
-            $gpu,
-            $outputSize === null ? '' : $outputSize . ' px',
-            $cost > 0 ? sprintf('$%.2f/h', $cost) : '',
-            $result['dataCenter'],
-        ]));
+        // "RTX 4090 · 1024" / "16:13 · 23 min · $0.34"; the state leads only when it is not simply up
+        $message = implode(' · ', array_filter([$message, $gpu, (string) $outputSize]));
         if ($startedAt > 0) {
             $seconds = max(0, $now - $startedAt);
             $since = (new DateTime('@' . $startedAt))->setTimezone(new DateTimeZone('Europe/Berlin'));
             $result += ['startedAt' => $since->format(DATE_ATOM), 'durationSeconds' => $seconds];
-            $message .= "\nSince " . $since->format('H:i') . ' (' . intdiv($seconds, 60) . ' min)';
+            $message .= "\n" . $since->format('H:i') . ' · ' . intdiv($seconds, 60) . ' min';
             if ($cost > 0) {
                 $result['estimatedCost'] = round($cost * $seconds / 3600, 2);
-                $message .= sprintf(', about $%.2f', $result['estimatedCost']);
+                $message .= sprintf(' · $%.2f', $result['estimatedCost']);
             }
         }
     }
