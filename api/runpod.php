@@ -12,7 +12,8 @@
 //                                      credentials, only for the visitor who has the GPU
 //
 // Webhooks (e.g. Apple Shortcuts), authorised by the X-Webhook-Key header instead of the origin:
-//   POST api/runpod.php?action=warm&size=512|768|1024   start the GPU without joining the queue
+//   POST api/runpod.php?action=warm&size=512|768|1024   start the GPU without joining the queue; an
+//                                      unused GPU of another size is switched or replaced
 //   POST api/runpod.php?action=shutdown[&force=1]       stop it now; refused while someone uses it
 //   POST api/runpod.php?action=check                    is it up? Read-only, starts and stops nothing
 //
@@ -194,6 +195,29 @@ function turnServers(array $config, int $ttl): array
         }
     }
     return $servers;
+}
+
+// Asks a ready pod to rebuild its pipeline at another size (1-2 min, same GPU)
+function resizePod(array $config, string $podId, string $size): bool
+{
+    $curl = curl_init(podUrl($config, $podId) . '/resize');
+    curl_setopt_array($curl, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => json_encode(['size' => (int) $size]),
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_TIMEOUT => 15,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . issueToken($config['tokenSecret'], $podId), 'Content-Type: application/json'],
+    ]);
+    curl_exec($curl);
+    $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+    curl_close($curl);
+    if ($status !== 200 && $status !== 202) {
+        error_log("runpod.php: resize $podId -> $status");
+        return false;
+    }
+    return true;
 }
 
 function createPod(array $config, string $size, int &$status): ?string
@@ -416,6 +440,31 @@ if ($action === 'start' || $action === 'warm') {
         }
     }
     $joined = $running && empty($rateChecked); // it was already running
+    // A webhook asks for a size: a GPU that runs another one is switched, or replaced while it
+    // still boots. Never under someone's feet.
+    if ($warm && $joined) {
+        [$ready, , $podSize] = podHealth($config, $podId);
+        // until it is ready, /health doesn't tell the size it is loading
+        $current = $ready && $podSize !== null ? $podSize : (int) ($state['size'] ?? $pod['env']['START_SIZE'] ?? 512);
+        if ($current !== (int) $size) {
+            if ($clients !== []) {
+                respond(200, ['success' => false, 'error' => 'GPU is in use', 'message' => "In use at $current px"]);
+            }
+            if ($ready) {
+                if (!resizePod($config, $podId, $size)) {
+                    fail(502, 'Could not switch the GPU size');
+                }
+                $state['size'] = (int) $size;
+                $state['warm'] = true;
+                $saveState($state);
+                respond(200, ['success' => true, 'state' => 'loading', 'message' => "Switching to $size px · 1-2 min"]);
+            }
+            checkStartRate($now);
+            $rateChecked = true;
+            terminatePod($config, $podId);
+            $running = $joined = false;
+        }
+    }
     if (!$running) {
         if (!$rateChecked) {
             checkStartRate($now);
@@ -495,8 +544,8 @@ if ($action === 'check') {
     // What is running, what it costs and since when; nothing to report for a GPU that is off
     if ($up !== 'stopped') {
         $gpu = preg_replace('/^(NVIDIA )?(GeForce )?/', '', (string) ($pod['gpu']['id'] ?? ''));
-        $bootSize = (string) ($pod['env']['START_SIZE'] ?? '512');
-        $outputSize = $podSize ?? (in_array($bootSize, SIZES, true) ? (int) $bootSize : null);
+        $bootSize = (string) ($state['size'] ?? $pod['env']['START_SIZE'] ?? '512');
+        $outputSize = $up === 'ready' && $podSize !== null ? $podSize : (in_array($bootSize, SIZES, true) ? (int) $bootSize : null);
         $cost = (float) ($pod['cost'] ?? 0);
         $result += ['gpu' => $gpu, 'size' => $outputSize, 'costPerHour' => $cost, 'dataCenter' => (string) ($pod['dataCenterId'] ?? '')];
         // "RTX 4090 · 1024 px · $0.89/h · EU-RO-1" / "16:13 · 23 min · $0.34"; the state leads only when it is not simply up
@@ -596,7 +645,7 @@ $state['clients'] = $clients;
 $podStatus = (string) ($pod['status'] ?? '');
 $result = ['success' => true, 'uptime' => $now - (int) $state['startedAt'], 'costPerHour' => (float) ($pod['cost'] ?? 0)];
 // While it boots, the size it was created for; once ready, what the pod itself reports
-$bootSize = (string) ($pod['env']['START_SIZE'] ?? '512');
+$bootSize = (string) ($state['size'] ?? $pod['env']['START_SIZE'] ?? '512');
 if (in_array($bootSize, SIZES, true)) {
     $result['size'] = (int) $bootSize;
 }
