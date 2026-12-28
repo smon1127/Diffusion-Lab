@@ -5,7 +5,9 @@
 //   GET  api/runpod.php?action=status&session=...  -> { state, podUrl?, token? }
 //   GET  api/runpod.php?action=size    -> { size? }: the output size of the GPU that is up, so the
 //                                      page shows it before Start (no RunPod call)
-//   POST api/runpod.php?action=stop    body { session }: leave; the pod is stopped when nobody is left
+//   POST api/runpod.php?action=stop    body { session, cancel? }: leave; an idle pod stops itself.
+//                                      cancel (pressed during startup) stops a pod that is still
+//                                      booting, unless others wait for it or a webhook warmed it
 //   GET  api/runpod.php?action=ice&session=...     -> { iceServers }: short-lived TURN relay
 //                                      credentials, only for the visitor who has the GPU
 //
@@ -428,6 +430,12 @@ if ($action === 'start' || $action === 'warm') {
         $state = ['podId' => $podId, 'startedAt' => $now, 'size' => (int) $size];
         $clients = [];
     }
+    // A visitor's cancel must not stop a GPU that the owner warmed up
+    if ($warm) {
+        $state['warm'] = true;
+    } elseif (!$joined) {
+        unset($state['warm']);
+    }
     if (!$warm) {
         $clients[$session] = $now;
     }
@@ -524,10 +532,24 @@ if ($action === 'stop') {
     // Only leaves: the pod stays on standby, so starting again within its idle time
     // (IDLE_MINUTES, 5) takes seconds instead of a 2-4 min cold start. Its idle watcher
     // stops it after that (about $0.07 at $0.89/h); the time limit and the cron still apply.
+    $mine = isset($clients[$session]);
     unset($clients[$session]);
     $state['clients'] = $clients;
+    // Only for whoever was actually waiting, and only while it is still booting: a ready pod
+    // stays on standby
+    $released = ($input['cancel'] ?? false) === true && $mine && $clients === [] && $podId !== ''
+        && !empty($state['startedAt']) && empty($state['warm']) && !podHealth($config, $podId)[0];
+    if ($released) {
+        [$status] = runpod($config, 'POST', 'pods/' . $podId . '/action', ['action' => 'stop']);
+        if ($status >= 200 && $status < 300) {
+            $state = ['podId' => $podId, 'startedAt' => null, 'clients' => []];
+        } else {
+            terminatePod($config, $podId); // RunPod can't stop it in this phase; nothing is lost yet
+            $state = [];
+        }
+    }
     $saveState($state);
-    respond(200, ['success' => true, 'state' => 'stopped']);
+    respond(200, ['success' => true, 'state' => 'stopped', 'released' => $released]);
 }
 
 // Relay credentials cost traffic on our Cloudflare account: only the session that has the GPU
