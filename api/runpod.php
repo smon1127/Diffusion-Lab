@@ -452,6 +452,7 @@ if ($action === 'shutdown') {
 // Reports only: no state change, and a stopped pod is left alone
 if ($action === 'check') {
     $inUse = $clients !== [];
+    $startedAt = (int) ($state['startedAt'] ?? 0);
     flock($handle, LOCK_UN); // don't hold up other requests while asking RunPod and the pod
     $podStatus = '';
     if ($podId !== '') {
@@ -471,11 +472,36 @@ if ($action === 'check') {
         $up = 'starting';
         $message = 'GPU is starting';
     } else {
-        [$ready, $stage] = podHealth($config, $podId);
+        [$ready, $stage, $podSize] = podHealth($config, $podId);
         $up = $ready ? 'ready' : ($stage === 'error' ? 'error' : 'loading');
         $message = $ready ? ($inUse ? 'GPU is up and in use' : 'GPU is up') : ($up === 'error' ? 'GPU has an error' : 'GPU is loading: ' . $stage);
     }
-    respond(200, ['success' => true, 'state' => $up, 'message' => $message]);
+    $result = ['success' => true, 'state' => $up];
+    // What is running, what it costs and since when; nothing to report for a GPU that is off
+    if ($up !== 'stopped') {
+        $gpu = preg_replace('/^(NVIDIA )?(GeForce )?/', '', (string) ($pod['gpu']['id'] ?? ''));
+        $bootSize = (string) ($pod['env']['START_SIZE'] ?? '512');
+        $outputSize = $podSize ?? (in_array($bootSize, SIZES, true) ? (int) $bootSize : null);
+        $cost = (float) ($pod['cost'] ?? 0);
+        $result += ['gpu' => $gpu, 'size' => $outputSize, 'costPerHour' => $cost, 'dataCenter' => (string) ($pod['dataCenterId'] ?? '')];
+        $message .= "\n" . implode(' · ', array_filter([
+            $gpu,
+            $outputSize === null ? '' : $outputSize . ' px',
+            $cost > 0 ? sprintf('$%.2f/h', $cost) : '',
+            $result['dataCenter'],
+        ]));
+        if ($startedAt > 0) {
+            $seconds = max(0, $now - $startedAt);
+            $since = (new DateTime('@' . $startedAt))->setTimezone(new DateTimeZone('Europe/Berlin'));
+            $result += ['startedAt' => $since->format(DATE_ATOM), 'durationSeconds' => $seconds];
+            $message .= "\nSince " . $since->format('H:i') . ' (' . intdiv($seconds, 60) . ' min)';
+            if ($cost > 0) {
+                $result['estimatedCost'] = round($cost * $seconds / 3600, 2);
+                $message .= sprintf(', about $%.2f', $result['estimatedCost']);
+            }
+        }
+    }
+    respond(200, $result + ['message' => $message]);
 }
 
 if ($action === 'stop') {
