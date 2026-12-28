@@ -635,7 +635,7 @@ async def watchdog(_app):
 
 
 cost_per_hour = 0.0  # this pod's price, for the pushes; 0 = unknown
-server_info = ""     # GPU, price, data center and pod name, appended to the pushes
+server_info = ""     # GPU and price, the second line of the pushes
 
 
 def fetch_pod_info():
@@ -655,8 +655,7 @@ def fetch_pod_info():
         gpu = str((pod.get("gpu") or {}).get("id") or "").removeprefix("NVIDIA ").removeprefix("GeForce ")
         price = f"${cost_per_hour:.2f}/h" if cost_per_hour > 0 else ""
         # No pod id or address: anyone who knows the ntfy topic reads these messages
-        parts = " · ".join(p for p in (gpu, price, pod.get("dataCenterId")) if p)
-        server_info = "\n".join(p for p in (parts, pod.get("name")) if p)
+        server_info = " · ".join(p for p in (gpu, price) if p)
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         log.warning("could not read the pod details: %s", type(exc).__name__)
 
@@ -667,8 +666,8 @@ def with_server_info(message: str) -> str:
 
 def session_summary(seconds: float, per_hour: float) -> str:
     """An estimate: billing also covers the few seconds before this process started."""
-    summary = f"GPU stopped after {max(1, round(seconds / 60))} min"
-    return summary + (f", about ${seconds * per_hour / 3600:.2f}" if per_hour > 0 else "")
+    summary = f"Off after {max(1, round(seconds / 60))} min"
+    return summary + (f" · ${seconds * per_hour / 3600:.2f}" if per_hour > 0 else "")
 
 
 async def notify_stopped(_app):
@@ -708,9 +707,10 @@ def main():
         except Exception:
             log.exception("model load failed")
             state["stage"] = "error"
-            notify("The GPU failed to load", SITE_URL)
+            notify("GPU failed to load", SITE_URL)
             return
-        ready = with_server_info(f"GPU ready ({engine.width} x {engine.width})")
+        minutes = max(1, round((time.monotonic() - BOOT) / 60))
+        ready = with_server_info(f"Ready in {minutes} min · {engine.width} px")
         notify(ready, f"{SITE_URL}?size={engine.width}")
         engine.run()
 
