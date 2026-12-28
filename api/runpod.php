@@ -484,8 +484,14 @@ if ($action === 'check') {
         $outputSize = $podSize ?? (in_array($bootSize, SIZES, true) ? (int) $bootSize : null);
         $cost = (float) ($pod['cost'] ?? 0);
         $result += ['gpu' => $gpu, 'size' => $outputSize, 'costPerHour' => $cost, 'dataCenter' => (string) ($pod['dataCenterId'] ?? '')];
-        // "RTX 4090 · 1024" / "16:13 · 23 min · $0.34"; the state leads only when it is not simply up
-        $message = implode(' · ', array_filter([$message, $gpu, (string) $outputSize]));
+        // "RTX 4090 · 1024 px · $0.89/h · EU-RO-1" / "16:13 · 23 min · $0.34"; the state leads only when it is not simply up
+        $message = implode(' · ', array_filter([
+            $message,
+            $gpu,
+            $outputSize === null ? '' : $outputSize . ' px',
+            $cost > 0 ? sprintf('$%.2f/h', $cost) : '',
+            $result['dataCenter'],
+        ]));
         if ($startedAt > 0) {
             $seconds = max(0, $now - $startedAt);
             $since = (new DateTime('@' . $startedAt))->setTimezone(new DateTimeZone('Europe/Berlin'));
