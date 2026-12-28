@@ -10,6 +10,7 @@
 // Webhooks (e.g. Apple Shortcuts), authorised by the X-Webhook-Key header instead of the origin:
 //   POST api/runpod.php?action=warm&size=512|768|1024   start the GPU without joining the queue
 //   POST api/runpod.php?action=shutdown[&force=1]       stop it now; refused while someone uses it
+//   POST api/runpod.php?action=check                    is it up? Read-only, starts and stops nothing
 //
 // state is one of: starting (pod booting), loading (container up, models loading),
 // ready (pod /health says ready; podUrl + token are returned), stopped, error. While
@@ -51,7 +52,7 @@ const SESSION_PATTERN = '/^[a-f0-9]{32}$/';
 const TURN_API = 'https://rtc.live.cloudflare.com/v1/turn/keys/';
 const TURN_KEY_PATTERN = '/^[A-Za-z0-9]{16,64}$/';
 const SIZES = ['512', '768', '1024'];
-const WEBHOOK_ACTIONS = ['warm', 'shutdown'];
+const WEBHOOK_ACTIONS = ['warm', 'shutdown', 'check'];
 
 function respond(int $status, array $body): never
 {
@@ -306,7 +307,7 @@ if (!$isWebhook && $fetchSite !== 'same-origin' && !in_array($originHost, ALLOWE
     fail(403, 'Requests are only accepted from diffusionlab.de');
 }
 
-$allowed = ['start' => 'POST', 'status' => 'GET', 'stop' => 'POST', 'warm' => 'POST', 'shutdown' => 'POST', 'ice' => 'GET'];
+$allowed = ['start' => 'POST', 'status' => 'GET', 'stop' => 'POST', 'warm' => 'POST', 'shutdown' => 'POST', 'check' => 'POST', 'ice' => 'GET'];
 if (!isset($allowed[$action])) {
     fail(404, 'Unknown action');
 }
@@ -446,6 +447,35 @@ if ($action === 'shutdown') {
     }
     $saveState(['podId' => $podId, 'startedAt' => null, 'clients' => []]);
     respond(200, ['success' => true, 'state' => 'stopped', 'message' => 'GPU stopped']);
+}
+
+// Reports only: no state change, and a stopped pod is left alone
+if ($action === 'check') {
+    $inUse = $clients !== [];
+    flock($handle, LOCK_UN); // don't hold up other requests while asking RunPod and the pod
+    $podStatus = '';
+    if ($podId !== '') {
+        [$status, $pod] = runpod($config, 'GET', 'pods/' . $podId);
+        if ($status === 0 || ($status >= 400 && $status !== 404)) {
+            fail(502, 'GPU backend is not reachable');
+        }
+        $podStatus = $status === 404 ? '' : (string) ($pod['status'] ?? '');
+    }
+    if ($podStatus === 'ERROR') {
+        $up = 'error';
+        $message = 'GPU has an error';
+    } elseif (!in_array($podStatus, ['RUNNING', 'PROVISIONING', 'STARTING'], true)) {
+        $up = 'stopped';
+        $message = 'GPU is off';
+    } elseif ($podStatus !== 'RUNNING' || empty($pod['runtime'])) {
+        $up = 'starting';
+        $message = 'GPU is starting';
+    } else {
+        [$ready, $stage] = podHealth($config, $podId);
+        $up = $ready ? 'ready' : ($stage === 'error' ? 'error' : 'loading');
+        $message = $ready ? ($inUse ? 'GPU is up and in use' : 'GPU is up') : ($up === 'error' ? 'GPU has an error' : 'GPU is loading: ' . $stage);
+    }
+    respond(200, ['success' => true, 'state' => $up, 'message' => $message]);
 }
 
 if ($action === 'stop') {
