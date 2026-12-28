@@ -69,6 +69,7 @@ ALLOWED_ORIGINS = {
 }
 PORT = int(os.environ.get("PORT", "8000"))
 IDLE_SECONDS = 60 * float(os.environ.get("IDLE_MINUTES", "5"))
+REMIND_SECONDS = 120  # nobody connected for this long -> one "Still there?" push before the idle stop
 MAX_SECONDS = 60 * float(os.environ.get("MAX_SESSION_MINUTES", "60"))
 SD_CONFIG = os.environ.get("SD_CONFIG", "/app/config.yaml")
 MAX_SDP_BYTES = 64 * 1024
@@ -612,6 +613,16 @@ async def shut_down_self(reason: str, delete: bool = False):
             log.warning("self-shutdown -> HTTP %s", response.status)
 
 
+def remind_if_unused(now: float):
+    """One push per unused stretch: any visit moves last_activity and arms it again."""
+    since = state["last_activity"]
+    if not state["ready"] or sessions or now - since < REMIND_SECONDS or state.get("reminded") == since:
+        return
+    state["reminded"] = since
+    left = max(1, round((IDLE_SECONDS - (now - since)) / 60))
+    notify(f"Still there? Off in {left} min", f"{SITE_URL}?size={engine.width}")
+
+
 async def watchdog(_app):
     async def loop():
         while True:
@@ -628,6 +639,8 @@ async def watchdog(_app):
                 await shut_down_self("MAX_SESSION_MINUTES reached")
             elif now - state["last_activity"] > IDLE_SECONDS:
                 await shut_down_self("idle")
+            else:
+                remind_if_unused(now)
 
     task = asyncio.ensure_future(loop())
     yield
