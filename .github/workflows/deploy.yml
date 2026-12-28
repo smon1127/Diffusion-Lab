@@ -8,8 +8,10 @@ name: Deploy to diffusionlab.de
 #              TURN_KEY_ID, TURN_KEY_API_TOKEN (optional: Cloudflare TURN relay),
 #              RUNPOD_API_KEY, RUNPOD_TOKEN_SECRET (optional: with the RUNPOD_* variables
 #                below they become api/.secrets/runpod.json for api/runpod.php)
-#              DEPLOY_KNOWN_HOSTS (sftp only: output of `ssh-keyscan <host>`)
+#              DEPLOY_SSH_KEY (sftp only: private key, used instead of DEPLOY_PASSWORD),
+#              DEPLOY_KNOWN_HOSTS (sftp only: output of `ssh-keyscan -p 222 <host>`)
 #   variables: DEPLOY_PROTOCOL (ftps or sftp, default ftps)
+#              DEPLOY_PORT (sftp only, default 222: Hetzner's SSH port)
 #              RUNPOD_TEMPLATE_ID, RUNPOD_IMAGE, RUNPOD_GPU_IDS, RUNPOD_DATA_CENTER_IDS,
 #              RUNPOD_GLOBAL_VOLUME_ID, RUNPOD_NETWORK_VOLUME_ID,
 #              RUNPOD_CONTAINER_DISK_GB, RUNPOD_CLOUD, RUNPOD_PORT,
@@ -43,7 +45,9 @@ jobs:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_PASSWORD: ${{ secrets.DEPLOY_PASSWORD }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || vars.DEPLOY_PATH }}
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           RUNPOD_TOKEN_SECRET: ${{ secrets.RUNPOD_TOKEN_SECRET }}
@@ -70,46 +74,46 @@ jobs:
           site_url="https://diffusionlab.de"
           secrets_dir="api/.secrets" # inside the web folder, blocked by its .htaccess
 
-          for var in DEPLOY_HOST DEPLOY_USER DEPLOY_PASSWORD; do
+          # sftp signs in with a key only, ftps with the password only
+          required=(DEPLOY_HOST DEPLOY_USER)
+          case "$DEPLOY_PROTOCOL" in
+            ftps) required+=(DEPLOY_PASSWORD) ;;
+            sftp) required+=(DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS) ;; # known hosts: verifies the server
+            *)
+              echo "::error::DEPLOY_PROTOCOL must be ftps or sftp, got '$DEPLOY_PROTOCOL'"
+              exit 1
+              ;;
+          esac
+          for var in "${required[@]}"; do
             if [ -z "${!var}" ]; then
               echo "::error::Secret $var is not set in the production environment"
               exit 1
             fi
           done
 
-          # Credentials go through a private netrc file, never the command line
+          # Credentials go through private files, never the command line
           umask 077
-          netrc="$RUNNER_TEMP/deploy.netrc"
-          printf 'machine %s login %s password %s\n' "$DEPLOY_HOST" "$DEPLOY_USER" "$DEPLOY_PASSWORD" > "$netrc"
-          trap 'rm -f "$netrc"' EXIT
+          credentials="$RUNNER_TEMP/deploy.credentials"
+          trap 'rm -f "$credentials"' EXIT
 
           path="${DEPLOY_PATH%/}"
-          case "$DEPLOY_PROTOCOL" in
-            ftps)
-              # FTP with mandatory TLS; paths are relative to the FTP login directory
-              base="ftp://$DEPLOY_HOST${path:+/$path}"
-              tls=(--ssl-reqd)
-              ;;
-            sftp)
-              if [ -z "$DEPLOY_KNOWN_HOSTS" ]; then
-                echo "::error::sftp needs the DEPLOY_KNOWN_HOSTS secret to verify the server"
-                exit 1
-              fi
-              mkdir -p ~/.ssh
-              printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-              base="sftp://$DEPLOY_HOST/~${path:+/$path}"
-              tls=()
-              ;;
-            *)
-              echo "::error::DEPLOY_PROTOCOL must be ftps or sftp, got '$DEPLOY_PROTOCOL'"
-              exit 1
-              ;;
-          esac
+          if [ "$DEPLOY_PROTOCOL" = ftps ]; then
+            # FTP with mandatory TLS; paths are relative to the FTP login directory
+            printf 'machine %s login %s password %s\n' "$DEPLOY_HOST" "$DEPLOY_USER" "$DEPLOY_PASSWORD" > "$credentials"
+            base="ftp://$DEPLOY_HOST${path:+/$path}"
+            auth=(--netrc-file "$credentials" --ssl-reqd)
+          else
+            printf '%s\n' "$DEPLOY_SSH_KEY" > "$credentials"
+            mkdir -p ~/.ssh
+            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+            base="sftp://$DEPLOY_HOST:${DEPLOY_PORT:-222}/~${path:+/$path}"
+            auth=(--user "$DEPLOY_USER:" --key "$credentials")
+          fi
 
           for file in "${files[@]}"; do
             echo "Uploading $file"
             curl --fail --silent --show-error --retry 2 \
-              --netrc-file "$netrc" "${tls[@]}" --ftp-create-dirs \
+              "${auth[@]}" --ftp-create-dirs \
               --upload-file "$file" "$base/$file"
           done
           echo "Deployed ${#files[@]} files to $DEPLOY_PROTOCOL://$DEPLOY_HOST/${path}"
@@ -122,7 +126,7 @@ jobs:
             else
               delete=(--quote "rm ${path:+$path/}$file")
             fi
-            if curl --silent --netrc-file "$netrc" "${tls[@]}" "${delete[@]}" \
+            if curl --silent "${auth[@]}" "${delete[@]}" \
                 --list-only "$base/$(dirname "$file")/" >/dev/null 2>&1; then
               echo "Removed obsolete $file"
             fi
@@ -136,7 +140,7 @@ jobs:
             [ $? -eq 2 ] || exit 1
             echo "No RUNPOD_API_KEY secret: api/runpod.php keeps its current settings, if any"
           fi
-          trap 'rm -f "$netrc" "$RUNNER_TEMP/runpod.json"' EXIT
+          trap 'rm -f "$credentials" "$RUNNER_TEMP/runpod.json"' EXIT
           if [ ${#secrets[@]} -eq 0 ]; then
             exit 0
           fi
@@ -144,7 +148,7 @@ jobs:
           # Prove the folder is blocked for web access before putting secrets there
           probe="probe-$(date +%s)-$RANDOM.txt"
           echo "harmless deploy probe" > "$RUNNER_TEMP/$probe"
-          curl --fail --silent --show-error --netrc-file "$netrc" "${tls[@]}" \
+          curl --fail --silent --show-error "${auth[@]}" \
             --upload-file "$RUNNER_TEMP/$probe" "$base/$secrets_dir/$probe"
           probe_status="$(curl -s -o /dev/null -w '%{http_code}' "$site_url/$secrets_dir/$probe")"
           # Best-effort cleanup; a leftover probe file is harmless
@@ -153,7 +157,7 @@ jobs:
           else
             remove=(--quote "rm ${path:+$path/}$secrets_dir/$probe")
           fi
-          curl --silent --netrc-file "$netrc" "${tls[@]}" "${remove[@]}" \
+          curl --silent "${auth[@]}" "${remove[@]}" \
             --list-only "$base/$secrets_dir/" >/dev/null 2>&1 || true
           if [ "$probe_status" != "403" ] && [ "$probe_status" != "404" ]; then
             echo "::error::NOT uploading secrets: $secrets_dir/ is reachable from the web (HTTP $probe_status)"
@@ -162,6 +166,6 @@ jobs:
 
           for secret in "${secrets[@]}"; do
             echo "Uploading $secrets_dir/$secret ($secrets_dir/ is blocked for web access: HTTP $probe_status)"
-            curl --fail --silent --show-error --retry 2 --netrc-file "$netrc" "${tls[@]}" \
+            curl --fail --silent --show-error --retry 2 "${auth[@]}" \
               --upload-file "$RUNNER_TEMP/$secret" "$base/$secrets_dir/$secret"
           done
