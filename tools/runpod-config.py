@@ -21,6 +21,8 @@ RUNPOD_API_KEY is unset, so callers can skip the upload.
   RUNPOD_MAX_SESSION_MINUTES  optional, hard limit per pod (default 60)
   RUNPOD_WEBHOOK_SECRET       optional, min. 32 characters; enables the warm/shutdown webhooks
   NTFY_TOPIC                  optional, 16-64 of A-Z a-z 0-9 _ -; the pod pushes "ready" to ntfy.sh
+  TURN_KEY_ID                 optional, Cloudflare TURN key id (relay for networks that can't
+  TURN_KEY_API_TOKEN          reach the pod directly) and its secret; see pod/README.md
 """
 import json
 import os
@@ -50,7 +52,16 @@ def main():
     if ntfy_topic and not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", ntfy_topic):
         sys.exit("NTFY_TOPIC must be 16-64 characters of A-Z a-z 0-9 _ - (try: openssl rand -hex 16)")
 
+    turn_id = os.environ.get("TURN_KEY_ID", "")
+    turn_token = os.environ.get("TURN_KEY_API_TOKEN", "")
+    if bool(turn_id) != bool(turn_token):
+        sys.exit("Set both TURN_KEY_ID and TURN_KEY_API_TOKEN, or neither")
+    if turn_id and not re.fullmatch(r"[A-Za-z0-9]{16,64}", turn_id):
+        sys.exit("TURN_KEY_ID must be 16-64 characters of A-Z a-z 0-9")
+
     config = {
+        "turnKeyId": turn_id,
+        "turnKeyToken": turn_token,
         "webhookSecret": webhook_secret,
         "ntfyTopic": ntfy_topic,
         "apiKey": os.environ["RUNPOD_API_KEY"],

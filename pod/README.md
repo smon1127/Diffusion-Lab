@@ -134,9 +134,9 @@ Takeaways:
   treat this as a rough figure, not the visitor's frame rate.
 - Boot times vary a lot between hosts (the same environment archive took 47 s and 110 s), so
   compare archives on one pod, not between boots.
-- A smaller model archive is saved as `hf/hub-trim.tar` (16.8 GB: fp16 UNet and text_encoder_2,
-  empty placeholder for the unused IP-Adapter `.bin`). It boots, but is **not in use**. Copied
-  on the same pod: 52 s against 98 s for `hub.tar`.
+- A trimmed model archive (16.8 GB: fp16 UNet and text_encoder_2, empty placeholder for the
+  unused IP-Adapter `.bin`) booted and copied in 52 s against 98 s for `hub.tar`. It was never
+  put into use and has been deleted; rebuild it from these notes if boot time matters.
 
 ## Warm-up webhook and push (Apple Shortcuts)
 Settings (both optional, in `.env` or the GitHub `production` environment secrets):
@@ -174,3 +174,12 @@ change it and deploy.
 - **Safety net:** `tools/runpod-safety-net.py` from cron (every 10 min on the VPS) stops any
   `diffusionlab-*` pod running past `RUNPOD_MAX_SESSION_MINUTES` + 10; log in
   `~/.diffusionlab-safety-net.log`.
+
+## TURN relay
+
+The pod accepts incoming UDP only from an address:port it has already sent to. A browser whose
+network uses another port per destination (mobile carriers, VPN relays) can't connect directly,
+so the page also offers Cloudflare's TURN relay (free up to 1,000 GB a month, then $0.05/GB).
+`api/runpod.php?action=ice` hands the visitor who has the GPU credentials that expire 10 minutes
+after the session limit; the key itself stays on the web server (GitHub secrets `TURN_KEY_ID`,
+`TURN_KEY_API_TOKEN`). The pod needs no change. `?relay=1` on the page forces the relay.

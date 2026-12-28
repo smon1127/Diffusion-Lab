@@ -4,6 +4,8 @@
 //   POST api/runpod.php?action=start   create the GPU pod (or join the running one) -> { state, session }
 //   GET  api/runpod.php?action=status&session=...  -> { state, podUrl?, token? }
 //   POST api/runpod.php?action=stop    body { session }: leave; the pod is stopped when nobody is left
+//   GET  api/runpod.php?action=ice&session=...     -> { iceServers }: short-lived TURN relay
+//                                      credentials, only for the visitor who has the GPU
 //
 // Webhooks (e.g. Apple Shortcuts), authorised by the X-Webhook-Key header instead of the origin:
 //   POST api/runpod.php?action=warm&size=512|768|1024   start the GPU without joining the queue
@@ -46,6 +48,8 @@ const TOKEN_TTL_SECONDS = 1200;      // the page fetches a fresh token from stat
 const DEFAULT_MAX_SESSION_MINUTES = 60;
 const POD_ID_PATTERN = '/^[a-z0-9]{8,32}$/';
 const SESSION_PATTERN = '/^[a-f0-9]{32}$/';
+const TURN_API = 'https://rtc.live.cloudflare.com/v1/turn/keys/';
+const TURN_KEY_PATTERN = '/^[A-Za-z0-9]{16,64}$/';
 const SIZES = ['512', '768', '1024'];
 const WEBHOOK_ACTIONS = ['warm', 'shutdown'];
 
@@ -142,6 +146,49 @@ function podHealth(array $config, string $podId): array
     $stage = preg_replace('/[^a-zA-Z0-9 ,.()-]/', '', substr((string) ($health['stage'] ?? ''), 0, 80));
     $size = (string) ($health['size'] ?? '');
     return [($health['ready'] ?? false) === true, $stage, in_array($size, SIZES, true) ? (int) $size : null];
+}
+
+// The pod accepts UDP only from an address:port it has already sent to, so networks that use
+// another port per destination (mobile carriers, VPN relays) can't reach it directly; they go
+// through Cloudflare's TURN relay instead. The key stays here: the browser only gets
+// credentials that expire. Returns [] without a key or on any error (= direct connection only).
+function turnServers(array $config, int $ttl): array
+{
+    $keyId = (string) ($config['turnKeyId'] ?? '');
+    $keyToken = (string) ($config['turnKeyToken'] ?? '');
+    if (!preg_match(TURN_KEY_PATTERN, $keyId) || $keyToken === '') {
+        return [];
+    }
+    $curl = curl_init(TURN_API . $keyId . '/credentials/generate-ice-servers');
+    curl_setopt_array($curl, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => json_encode(['ttl' => $ttl]),
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_TIMEOUT => 8,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $keyToken, 'Content-Type: application/json'],
+    ]);
+    $response = curl_exec($curl);
+    $status = (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+    curl_close($curl);
+    $data = is_string($response) ? json_decode($response, true) : null;
+    if ($status < 200 || $status >= 300 || !is_array($data['iceServers'] ?? null)) {
+        error_log("runpod.php: TURN credentials -> $status");
+        return [];
+    }
+    $servers = [];
+    foreach ($data['iceServers'] as $server) {
+        // Browsers block port 53, and waiting for it delays the connection
+        $urls = array_values(array_filter(
+            (array) ($server['urls'] ?? []),
+            fn($url) => is_string($url) && !preg_match('/:53(\?|$)/', $url)
+        ));
+        if ($urls !== []) {
+            $servers[] = ['urls' => $urls] + array_intersect_key($server, ['username' => 0, 'credential' => 0]);
+        }
+    }
+    return $servers;
 }
 
 function createPod(array $config, string $size = '512'): ?string
@@ -259,7 +306,7 @@ if (!$isWebhook && $fetchSite !== 'same-origin' && !in_array($originHost, ALLOWE
     fail(403, 'Requests are only accepted from diffusionlab.de');
 }
 
-$allowed = ['start' => 'POST', 'status' => 'GET', 'stop' => 'POST', 'warm' => 'POST', 'shutdown' => 'POST'];
+$allowed = ['start' => 'POST', 'status' => 'GET', 'stop' => 'POST', 'warm' => 'POST', 'shutdown' => 'POST', 'ice' => 'GET'];
 if (!isset($allowed[$action])) {
     fail(404, 'Unknown action');
 }
@@ -409,6 +456,17 @@ if ($action === 'stop') {
     $state['clients'] = $clients;
     $saveState($state);
     respond(200, ['success' => true, 'state' => 'stopped']);
+}
+
+// Relay credentials cost traffic on our Cloudflare account: only the session that has the GPU
+// (first in the queue) gets them, and they expire shortly after the pod's time limit.
+if ($action === 'ice') {
+    $active = $podId !== '' && !empty($state['startedAt']) && $session !== '' && array_key_first($clients) === $session;
+    flock($handle, LOCK_UN); // don't hold up other requests while asking Cloudflare
+    if (!$active) {
+        fail(403, 'Not allowed');
+    }
+    respond(200, ['success' => true, 'iceServers' => turnServers($config, $maxSessionSeconds + 600)]);
 }
 
 // status. The page keeps polling (about every 15 s) during a session; that keeps its

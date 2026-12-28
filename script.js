@@ -201,6 +201,7 @@ let streamState = {
     isStreaming: false,
     isStarting: false,        // waiting for the GPU pod / first connection
     isReconnecting: false,
+    failedConnects: 0,       // connections in a row that never came up
     session: null,            // our session id at api/runpod.php
     podUrl: null,             // https://<pod>-8000.proxy.runpod.net once the pod is ready
     token: null,              // short-lived token for the pod (refreshed while streaming)
@@ -5555,11 +5556,13 @@ const POD_RESIZE_TIMEOUT_MS = 5 * 60 * 1000; // rebuilding the pipeline at anoth
 const POD_ENGINE_BUILD_TIMEOUT_MS = 30 * 60 * 1000;
 const isEngineBuild = (stage) => /^building engines/.test(stage || '');
 const ICE_GATHERING_TIMEOUT_MS = 3000;
+const MAX_FAILED_CONNECTS = 2;
+const CANNOT_CONNECT = "Can't connect to the GPU from this network. Try another network, or turn off your VPN.";
 const STYLE_IMAGE_MAX_SIZE = 512;            // px; the style image is sent once, downscaled
 
 // action: 'start' | 'status' | 'stop'; resolves with the JSON or throws its error text
 async function runpodApi(action, session = streamState.session) {
-    const isStatus = action === 'status';
+    const isStatus = action === 'status' || action === 'ice'; // reads are GETs
     let url = `${RUNPOD_API_URL}?action=${action}` + (isStatus ? `&session=${encodeURIComponent(session || '')}` : '');
     if (action === 'start') url += `&size=${getStreamResolution()}`; // a new GPU boots at this size
     const response = await fetch(url, isStatus
@@ -5706,10 +5709,28 @@ function shrinkImageDataUrl(dataUrl, maxSize) {
     });
 }
 
+// Direct connection first; the relay (api/runpod.php, Cloudflare TURN) is for networks that
+// can't reach the pod. Without it we still try directly.
+async function getIceServers() {
+    const direct = [{ urls: 'stun:stun.l.google.com:19302' }];
+    try {
+        const { iceServers } = await runpodApi('ice');
+        return direct.concat(iceServers || []);
+    } catch (error) {
+        console.warn('No relay available:', error);
+        return direct;
+    }
+}
+
 // One peer connection: the input canvas goes up, the AI output comes back on it.
 // The pod (aiortc) can't take trickled ICE candidates, so the offer waits for all of them.
 async function connectToPod(mediaStream) {
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    const pc = new RTCPeerConnection({
+        iceServers: await getIceServers(),
+        // ?relay=1 forces the relay, to test it from a network that would connect directly
+        iceTransportPolicy: new URLSearchParams(location.search).get('relay') === '1' ? 'relay' : 'all'
+    });
+    let wasConnected = false;
     pc.addTransceiver(mediaStream.getVideoTracks()[0], { direction: 'sendrecv', streams: [mediaStream] });
     pc.ontrack = (event) => {
         const video = document.getElementById('streamOverlayVideo');
@@ -5743,7 +5764,20 @@ async function connectToPod(mediaStream) {
         if (pc !== streamState.peerConnection) return; // replaced by a reconnect
         const state = pc.connectionState;
         addStreamEventToDebug({ type: state === 'connected' ? 'stream_connected' : (state === 'failed' || state === 'disconnected') ? 'stream_disconnected' : 'stream_connecting' });
+        if (state === 'connected') {
+            wasConnected = true;
+            streamState.failedConnects = 0;
+        }
         if (state === 'failed') {
+            // A connection that never worked won't start working: say so instead of retrying
+            // for ever, and leave the GPU to its idle stop
+            if (!wasConnected && ++streamState.failedConnects >= MAX_FAILED_CONNECTS) {
+                stopStream();
+                document.getElementById('streamOverlay')?.classList.add('visible');
+                setStreamLoader('error', STREAM_ERROR_TITLE, CANNOT_CONNECT);
+                updateStreamStatus('Error: ' + CANNOT_CONNECT, 'error');
+                return;
+            }
             updateStreamStatus('Connection lost, reconnecting...', 'connecting');
             reconnectStream('Reconnecting');
         }
@@ -6264,6 +6298,7 @@ function syncPopupVideo(popupWindow = streamState.popupWindow) {
 async function startStream(showOverlay = true) {
     if (streamState.isStreaming || streamState.isStarting) return;
     streamState.isStarting = true;
+    streamState.failedConnects = 0;
     updateStreamStatus('Starting...', 'connecting');
     updateStreamButton(false);
     addStreamEventToDebug({ type: 'stream_connecting' });
