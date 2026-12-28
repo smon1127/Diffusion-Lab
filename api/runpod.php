@@ -3,6 +3,8 @@
 //
 //   POST api/runpod.php?action=start   create the GPU pod (or join the running one) -> { state, session }
 //   GET  api/runpod.php?action=status&session=...  -> { state, podUrl?, token? }
+//   GET  api/runpod.php?action=size    -> { size? }: the output size of the GPU that is up, so the
+//                                      page shows it before Start (no RunPod call)
 //   POST api/runpod.php?action=stop    body { session }: leave; the pod is stopped when nobody is left
 //   GET  api/runpod.php?action=ice&session=...     -> { iceServers }: short-lived TURN relay
 //                                      credentials, only for the visitor who has the GPU
@@ -309,7 +311,7 @@ if (!$isWebhook && $fetchSite !== 'same-origin' && !in_array($originHost, ALLOWE
     fail(403, 'Requests are only accepted from diffusionlab.de');
 }
 
-$allowed = ['start' => 'POST', 'status' => 'GET', 'stop' => 'POST', 'warm' => 'POST', 'shutdown' => 'POST', 'check' => 'POST', 'ice' => 'GET'];
+$allowed = ['start' => 'POST', 'status' => 'GET', 'stop' => 'POST', 'warm' => 'POST', 'shutdown' => 'POST', 'check' => 'POST', 'ice' => 'GET', 'size' => 'GET'];
 if (!isset($allowed[$action])) {
     fail(404, 'Unknown action');
 }
@@ -402,6 +404,7 @@ if ($action === 'start' || $action === 'warm') {
             $otherSize = (string) ($pod['env']['START_SIZE'] ?? '512') !== $size;
             if (!$otherSize && resumePod($config, $pod)) {
                 $state['startedAt'] = $now;
+                $state['size'] = (int) $size;
                 $running = true;
             } else {
                 terminatePod($config, $podId); // no GPU on its host, outdated image or other size
@@ -422,7 +425,7 @@ if ($action === 'start' || $action === 'warm') {
             // The status code only, to tell no stock from an account problem; details are in the log
             fail(503, "No GPU available right now, please try again later (code $createStatus)");
         }
-        $state = ['podId' => $podId, 'startedAt' => $now];
+        $state = ['podId' => $podId, 'startedAt' => $now, 'size' => (int) $size];
         $clients = [];
     }
     if (!$warm) {
@@ -510,6 +513,13 @@ if ($action === 'check') {
     respond(200, $result + ['message' => $message]);
 }
 
+// From the state file only, so a page load costs no RunPod call. It can be out of date after the
+// pod stopped itself; Start then just resumes a GPU of that size.
+if ($action === 'size') {
+    $up = $podId !== '' && !empty($state['startedAt']) && $now - (int) $state['startedAt'] <= $maxSessionSeconds;
+    respond(200, ['success' => true] + ($up && isset($state['size']) ? ['size' => (int) $state['size']] : []));
+}
+
 if ($action === 'stop') {
     // Only leaves: the pod stays on standby, so starting again within its idle time
     // (IDLE_MINUTES, 5) takes seconds instead of a 2-4 min cold start. Its idle watcher
@@ -587,6 +597,7 @@ if ($podStatus === 'EXITED') {
     $result['token'] = issueToken($config['tokenSecret'], $podId);
     if ($podSize !== null) {
         $result['size'] = $podSize; // older pod images don't report it
+        $state['size'] = $podSize;   // a visitor may have switched it
     }
 }
 $saveState($state);

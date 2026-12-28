@@ -1376,6 +1376,15 @@ function adoptPodSize(size) {
     if (streamInput.canvas) ensureStreamInputCanvas();
 }
 
+// Shows the size of a GPU that is already up (e.g. warmed by a shortcut) instead of the default
+async function showRunningPodSize() {
+    try {
+        adoptPodSize((await runpodApi('size')).size);
+    } catch {
+        // no backend (local copy) or unreachable: keep the current size
+    }
+}
+
 function updateResolution() {
     sizePickedByVisitor = true;
     const select = document.getElementById('resolutionSelect');
@@ -5560,9 +5569,9 @@ const MAX_FAILED_CONNECTS = 2;
 const CANNOT_CONNECT = "Can't connect to the GPU from this network. Try another network, or turn off your VPN.";
 const STYLE_IMAGE_MAX_SIZE = 512;            // px; the style image is sent once, downscaled
 
-// action: 'start' | 'status' | 'stop'; resolves with the JSON or throws its error text
+// action: 'start' | 'status' | 'stop' | 'ice' | 'size'; resolves with the JSON or throws its error text
 async function runpodApi(action, session = streamState.session) {
-    const isStatus = action === 'status' || action === 'ice'; // reads are GETs
+    const isStatus = action === 'status' || action === 'ice' || action === 'size'; // reads are GETs
     let url = `${RUNPOD_API_URL}?action=${action}` + (isStatus ? `&session=${encodeURIComponent(session || '')}` : '');
     if (action === 'start') url += `&size=${getStreamResolution()}`; // a new GPU boots at this size
     const response = await fetch(url, isStatus
@@ -10163,6 +10172,7 @@ document.addEventListener('DOMContentLoaded', () => {
         initializeStreamParameterListeners();
         initPromptPresetButtons();
         initializeLocalStorage();
+        showRunningPodSize(); // after the saved and ?size= settings: a running GPU wins
         initializeColoris();
         initializeMobilePanelGestures();
         initializeWelcomeOverlay();
