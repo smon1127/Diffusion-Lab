@@ -499,7 +499,7 @@ function startGUI () {
         
         // Collapse control panel by default on mobile for better UX
         const panel = document.getElementById('controlPanel');
-        if (panel) {
+        if (panel && !panelTouched) {
             panel.classList.add('collapsed');
             console.log('🔍 MOBILE DEBUG: Control panel collapsed by default');
         }
@@ -857,14 +857,30 @@ function updateToggle(toggleId, state) {
 }
 
 // Toggle Functions
-function togglePanel() {
+// Set once the visitor taps the panel header. The page finishes setting up a while after it is
+// usable, and must not undo what was tapped in the meantime.
+let panelTouched = false;
+
+// Slides the panel open or shut. It is anchored at the bottom and its height is automatic, which
+// CSS can't transition, so animate between the two measured heights.
+function setPanelCollapsed(collapsed) {
     const panel = document.getElementById('controlPanel');
-    panel.classList.toggle('collapsed');
-    
+    const from = panel.offsetHeight; // mid-slide this is where it is right now
+    panel.getAnimations().forEach(animation => animation.id === 'slide' && animation.cancel());
+    panel.classList.toggle('collapsed', collapsed);
+    const to = panel.offsetHeight;
+    if (from && to && from !== to && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        panel.animate([{ height: `${from}px` }, { height: `${to}px` }],
+            { id: 'slide', duration: 300, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' });
+    }
     // Close color picker when panel is collapsed (especially important on tablets)
-    if (panel.classList.contains('collapsed') && typeof Coloris !== 'undefined') {
+    if (collapsed && typeof Coloris !== 'undefined') {
         Coloris.close();
     }
+}
+
+function togglePanel() {
+    setPanelCollapsed(!document.getElementById('controlPanel').classList.contains('collapsed'));
 }
 
 function togglePanelVisibility() {
@@ -949,6 +965,7 @@ function safeTogglePanel(event) {
         if (isMobile()) {
             console.log('🔍 MOBILE DEBUG: Panel toggle called');
         }
+        panelTouched = true;
         togglePanel();
     } catch (error) {
         console.error('Error in safeTogglePanel:', error);
@@ -1105,12 +1122,7 @@ function initializeMobilePanelGestures() {
                     const isValidPull = deltaY > 40 && duration < 500;
                     
                     if (isDragging && isValidPull) {
-                        // Animate the collapse
-                        panel.classList.add('collapsed');
-                        // Close color picker when panel is closed via gesture (important on tablets)
-                        if (typeof Coloris !== 'undefined') {
-                            Coloris.close();
-                        }
+                        setPanelCollapsed(true);
                         // Prevent the click event from firing
                         e.preventDefault();
                         e.stopPropagation();
@@ -9774,7 +9786,7 @@ function answerCameraIntro(useCamera) {
     // Then get the AI controls out of the way, so the artwork fills the view
     setTimeout(() => {
         const panel = document.getElementById('controlPanel');
-        if (panel && !panel.classList.contains('collapsed')) togglePanel();
+        if (panel && !panelTouched && !panel.classList.contains('collapsed')) togglePanel();
     }, 1000);
 }
 
@@ -10044,7 +10056,13 @@ function applySavedUiState() {
 
     const panel = document.getElementById('controlPanel');
     if (!panel) return;
-    if (typeof config.PANEL_COLLAPSED === 'boolean') panel.classList.toggle('collapsed', config.PANEL_COLLAPSED);
+    if (panelTouched) {
+        // Opened or closed while the page was still setting up: that is the newer choice
+        config.PANEL_COLLAPSED = panel.classList.contains('collapsed');
+        saveConfig();
+    } else if (typeof config.PANEL_COLLAPSED === 'boolean') {
+        panel.classList.toggle('collapsed', config.PANEL_COLLAPSED);
+    }
     if (config.PANEL_HIDDEN) panel.style.display = 'none';
 
     // Remember the panel state however it changes (buttons, keys, mobile gestures)
