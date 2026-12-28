@@ -500,8 +500,8 @@ function startGUI () {
         // Collapse control panel by default on mobile for better UX
         const panel = document.getElementById('controlPanel');
         if (panel && !panelTouched) {
-            panel.classList.add('collapsed');
-            console.log('🔍 MOBILE DEBUG: Control panel collapsed by default');
+            // unless the visitor left it open last time
+            panel.classList.toggle('collapsed', loadFromLocalStorage(STORAGE_KEYS.CONFIG)?.PANEL_COLLAPSED ?? true);
         }
     }
 }
@@ -861,17 +861,38 @@ function updateToggle(toggleId, state) {
 // usable, and must not undo what was tapped in the meantime.
 let panelTouched = false;
 
-// Slides the panel open or shut. It is anchored at the bottom and its height is automatic, which
-// CSS can't transition, so animate between the two measured heights.
+// Slides the panel open or shut. The panel keeps its full size while it moves: only its position
+// and clipping animate, so the blurred panel isn't laid out again on every frame.
+const PANEL_SLIDE_MS = 300;
+
 function setPanelCollapsed(collapsed) {
     const panel = document.getElementById('controlPanel');
-    const from = panel.offsetHeight; // mid-slide this is where it is right now
-    panel.getAnimations().forEach(animation => animation.id === 'slide' && animation.cancel());
+    const running = panel.getAnimations().find(animation => animation.id === 'slide');
+    const elapsed = running ? running.currentTime : PANEL_SLIDE_MS;
+    running?.cancel();
+    panel.style.height = '';
+
+    const measure = shut => {
+        panel.classList.toggle('collapsed', shut);
+        return { top: panel.offsetTop, height: panel.offsetHeight };
+    };
+    const shutBox = measure(true);
+    const openBox = measure(false);
     panel.classList.toggle('collapsed', collapsed);
-    const to = panel.offsetHeight;
-    if (from && to && from !== to && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        panel.animate([{ height: `${from}px` }, { height: `${to}px` }],
-            { id: 'slide', duration: 300, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' });
+
+    if (openBox.height > shutBox.height && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        if (collapsed) panel.style.height = `${openBox.height}px`; // until it has slid away
+        // the negative insets leave the shadow visible
+        const frame = (y, cut) => ({ transform: `translateY(${y}px)`, clipPath: `inset(-40px -40px ${cut}px -40px)` });
+        const open = frame(0, 0);
+        const shut = frame(shutBox.top - openBox.top, openBox.height - shutBox.height);
+        const slide = panel.animate(collapsed ? [open, shut] : [shut, open],
+            { id: 'slide', duration: PANEL_SLIDE_MS, easing: 'cubic-bezier(0.4, 0, 0.6, 1)', fill: 'forwards' });
+        slide.currentTime = PANEL_SLIDE_MS - elapsed; // turning round mid-way starts from there
+        slide.onfinish = () => {
+            panel.style.height = '';
+            slide.cancel();
+        };
     }
     // Close color picker when panel is collapsed (especially important on tablets)
     if (collapsed && typeof Coloris !== 'undefined') {
