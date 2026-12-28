@@ -434,14 +434,14 @@ if ($action === 'start' || $action === 'warm') {
         respond(200, ['success' => true, 'state' => 'starting', 'session' => $session]);
     }
     if ($joined && podHealth($config, $podId)[0]) {
-        respond(200, ['success' => true, 'state' => 'ready', 'message' => 'GPU is already ready']);
+        respond(200, ['success' => true, 'state' => 'ready', 'message' => 'Already up']);
     }
-    respond(200, ['success' => true, 'state' => 'starting', 'message' => 'GPU is starting, a notification follows']);
+    respond(200, ['success' => true, 'state' => 'starting', 'message' => "Starting · $size px · a few min"]);
 }
 
 if ($action === 'shutdown') {
     if ($podId === '') {
-        respond(200, ['success' => true, 'state' => 'stopped', 'message' => 'GPU is not running']);
+        respond(200, ['success' => true, 'state' => 'stopped', 'message' => 'GPU off']);
     }
     if ($clients !== [] && ($_GET['force'] ?? '') !== '1') {
         respond(409, ['success' => false, 'error' => 'GPU is in use', 'message' => 'GPU is in use, not stopped']);
@@ -450,7 +450,7 @@ if ($action === 'shutdown') {
         fail(502, 'Could not stop the GPU');
     }
     $saveState(['podId' => $podId, 'startedAt' => null, 'clients' => []]);
-    respond(200, ['success' => true, 'state' => 'stopped', 'message' => 'GPU stopped']);
+    respond(200, ['success' => true, 'state' => 'stopped', 'message' => 'Stopped']);
 }
 
 // Reports only: no state change, and a stopped pod is left alone
