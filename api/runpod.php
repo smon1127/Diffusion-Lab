@@ -192,7 +192,7 @@ function turnServers(array $config, int $ttl): array
     return $servers;
 }
 
-function createPod(array $config, string $size = '512'): ?string
+function createPod(array $config, string $size, int &$status): ?string
 {
     $body = [
         'name' => 'diffusionlab-' . gmdate('Ymd-His'),
@@ -231,8 +231,10 @@ function createPod(array $config, string $size = '512'): ?string
         if ($status >= 200 && $status < 300 && preg_match(POD_ID_PATTERN, $podId)) {
             return $podId;
         }
-        if ($status !== 400) {
-            break; // out of money, bad key, rate limited...: another GPU type won't help
+        // Bad key, out of money, rate limited, or no answer (the pod may exist): another GPU type
+        // won't help. Anything else, "no stock" included, moves on to the next type.
+        if (in_array($status, [0, 401, 402, 403, 429], true) || ($status >= 200 && $status < 300)) {
+            break;
         }
     }
     return null;
@@ -413,10 +415,12 @@ if ($action === 'start' || $action === 'warm') {
         if (!$rateChecked) {
             checkStartRate($now);
         }
-        $podId = createPod($config, $size) ?? '';
+        $createStatus = 0;
+        $podId = createPod($config, $size, $createStatus) ?? '';
         if ($podId === '') {
             $saveState([]);
-            fail(503, 'No GPU available right now, please try again later');
+            // The status code only, to tell no stock from an account problem; details are in the log
+            fail(503, "No GPU available right now, please try again later (code $createStatus)");
         }
         $state = ['podId' => $podId, 'startedAt' => $now];
         $clients = [];
