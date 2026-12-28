@@ -510,7 +510,7 @@ if ($action === 'shutdown') {
         respond(200, ['success' => true, 'state' => 'stopped', 'message' => 'GPU off']);
     }
     if ($clients !== [] && ($_GET['force'] ?? '') !== '1') {
-        respond(409, ['success' => false, 'error' => 'GPU is in use', 'message' => 'GPU is in use, not stopped']);
+        respond(409, ['success' => false, 'error' => 'GPU is in use', 'message' => 'In use']);
     }
     if (!stopPod($config, $podId)) {
         fail(502, 'Could not stop the GPU');
