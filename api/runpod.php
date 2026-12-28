@@ -364,6 +364,10 @@ if ($session !== '' && !preg_match(SESSION_PATTERN, $session)) {
     fail(400, 'Invalid session');
 }
 
+// A warm-up without a size would swap a running GPU for a 512 one, so it has to name it
+if ($action === 'warm' && !isset($_GET['size'])) {
+    fail(400, 'Size missing');
+}
 $size = (string) ($_GET['size'] ?? '512');
 if (!in_array($size, SIZES, true)) {
     fail(400, 'Size must be 512, 768 or 1024');

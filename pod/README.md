@@ -145,7 +145,7 @@ Install the ntfy app on the phone and subscribe to the topic.
 
 In Shortcuts, add "Get Contents of URL" (method POST, header `X-Webhook-Key: <secret>`), then
 "Get Dictionary Value" `message` and "Show Notification":
-- Warm: `https://diffusionlab.de/api/runpod.php?action=warm&size=1024` (512, 768 or 1024)
+- Warm: `https://diffusionlab.de/api/runpod.php?action=warm&size=1024` (512, 768 or 1024; required)
 - Stop: `https://diffusionlab.de/api/runpod.php?action=shutdown` (add `&force=1` if in use)
 - Check: `https://diffusionlab.de/api/runpod.php?action=check` (read-only: off, starting, loading or up)
 
