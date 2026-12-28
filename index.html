@@ -3580,8 +3580,8 @@
                         <div class="stream-controls-row" id="streamControlsRow" style="display: none;">
                             <div class="tooltip" style="flex: 1; min-width: 0; position: relative;">
                                 <button class="stream-control-button primary" id="stopStreamButton"
-                                        onclick="stopStream()"
-                                        ontouchstart="stopStream(); event.preventDefault();">
+                                        onclick="stopStream(true)"
+                                        ontouchstart="stopStream(true); event.preventDefault();">
                                     <i class="fas fa-stop"></i>
                                     <span>Stop AI</span>
                                     <span class="tooltiptext">Stop the AI and its GPU</span>

@@ -200,6 +200,8 @@ const streamInput = { canvas: null, ctx: null, source: null, loopId: null, pacin
 let streamState = {
     isStreaming: false,
     isStarting: false,        // waiting for the GPU pod / first connection
+    stops: 0,                 // counts stopStream calls, to catch one during a start request
+    cancelled: false,         // whether the last of them was a cancel during startup
     isReconnecting: false,
     failedConnects: 0,       // connections in a row that never came up
     session: null,            // our session id at api/runpod.php
@@ -5570,13 +5572,13 @@ const CANNOT_CONNECT = "Can't connect to the GPU from this network. Try another 
 const STYLE_IMAGE_MAX_SIZE = 512;            // px; the style image is sent once, downscaled
 
 // action: 'start' | 'status' | 'stop' | 'ice' | 'size'; resolves with the JSON or throws its error text
-async function runpodApi(action, session = streamState.session) {
+async function runpodApi(action, session = streamState.session, extra = {}) {
     const isStatus = action === 'status' || action === 'ice' || action === 'size'; // reads are GETs
     let url = `${RUNPOD_API_URL}?action=${action}` + (isStatus ? `&session=${encodeURIComponent(session || '')}` : '');
     if (action === 'start') url += `&size=${getStreamResolution()}`; // a new GPU boots at this size
     const response = await fetch(url, isStatus
         ? { cache: 'no-store' }
-        : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(session ? { session } : {}) });
+        : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(session ? { session, ...extra } : {}) });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.success === false) {
         throw new Error(data.error || `GPU backend error (HTTP ${response.status})`);
@@ -6187,7 +6189,12 @@ function getVisitorSession() {
 async function waitForPod() {
     streamWarmup.startedAt = Date.now();
     setStreamLoader('loading', 'Starting a GPU', getStreamLoaderDetail());
+    const stops = streamState.stops;
     const { session } = await runpodApi('start', getVisitorSession());
+    if (streamState.stops !== stops) {
+        releasePodSession(session, streamState.cancelled); // stopped before the backend answered
+        throw new Error(START_CANCELLED);
+    }
     streamState.session = session;
     addStreamEventToDebug({ type: 'pod_starting' });
 
@@ -6355,13 +6362,16 @@ async function startStream(showOverlay = true) {
 
 // Ends the session: closes the connection and tells the backend, which terminates the
 // pod when nobody else uses it
-function stopStream() {
+// byUser: a press on Stop. During startup that also releases the GPU that is still booting.
+function stopStream(byUser = false) {
     const { session } = streamState;
+    const cancel = byUser && streamState.isStarting;
+    streamState.stops += 1;
+    streamState.cancelled = cancel;
     streamState.isStreaming = false;
     addStreamEventToDebug({ type: 'stream_stopped' });
 
     closePodConnection();
-    if (session) runpodApi('stop', session).catch(error => console.warn('GPU stop failed:', error));
     Object.assign(streamState, { session: null, podUrl: null, token: null, sessionUrl: null, podInfo: null });
 
     if (streamState.mediaStream) {
@@ -6377,6 +6387,17 @@ function stopStream() {
     // The pod stays on standby for its idle time (5 min): starting again then takes seconds
     updateStreamStatus(session ? 'Stopped · GPU on standby for 5 min' : 'Idle', 'idle');
     updateStreamButton(false);
+    if (session) releasePodSession(session, cancel);
+}
+
+// Tells the backend we left. With cancel it stops a GPU that is still booting for us.
+async function releasePodSession(session, cancel) {
+    try {
+        const { released } = await runpodApi('stop', session, { cancel });
+        if (released) updateStreamStatus('Cancelled · GPU off', 'idle');
+    } catch (error) {
+        console.warn('GPU stop failed:', error);
+    }
 }
 
 // Closes the WebRTC connection and ends that session on the pod (the pod keeps running)
@@ -6419,7 +6440,7 @@ async function reconnectStream(title = 'Reconnecting') {
 }
 
 function toggleStream() {
-    if (streamState.isStreaming || streamState.isStarting) stopStream();
+    if (streamState.isStreaming || streamState.isStarting) stopStream(true);
     else startStream();
 }
 
