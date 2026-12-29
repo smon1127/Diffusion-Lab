@@ -3257,9 +3257,14 @@
                     z-index: 1;
                 }
 
-                /* nothing of the controls peeks out above a closed header */
+                /* closed is the header alone: no strip of the controls, no line above it */
+                .control-panel.collapsed {
+                    height: auto;
+                    border-top-color: transparent;
+                }
+
                 .control-panel.collapsed .panel-content {
-                    visibility: hidden;
+                    display: none;
                 }
 
                 .scroll-button {
