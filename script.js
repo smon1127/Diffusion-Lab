@@ -861,16 +861,20 @@ function updateToggle(toggleId, state) {
 // usable, and must not undo what was tapped in the meantime.
 let panelTouched = false;
 
-// Slides the panel open or shut. The panel keeps its full size while it moves: only its position
-// and clipping animate, so the blurred panel isn't laid out again on every frame.
+// Slides the panel open or shut. Nothing is resized while it moves: only position and clipping
+// animate, so the blurred panel isn't laid out again on every frame. With the header at the
+// bottom (touch screens, see index.html) the header stays put and the controls slide out from
+// behind it; otherwise the whole panel slides.
 const PANEL_SLIDE_MS = 300;
 
 function setPanelCollapsed(collapsed) {
     const panel = document.getElementById('controlPanel');
+    const content = document.getElementById('panelContent');
     const running = panel.getAnimations().find(animation => animation.id === 'slide');
     const elapsed = running ? running.currentTime : PANEL_SLIDE_MS;
-    running?.cancel();
-    panel.style.height = '';
+    panel.getAnimations().concat(content.getAnimations())
+        .forEach(animation => animation.id === 'slide' && animation.cancel());
+    panel.style.height = content.style.visibility = '';
 
     const measure = shut => {
         panel.classList.toggle('collapsed', shut);
@@ -880,18 +884,33 @@ function setPanelCollapsed(collapsed) {
     const openBox = measure(false);
     panel.classList.toggle('collapsed', collapsed);
 
-    if (openBox.height > shutBox.height && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        if (collapsed) panel.style.height = `${openBox.height}px`; // until it has slid away
-        // the negative insets leave the shadow visible
-        const frame = (y, cut) => ({ transform: `translateY(${y}px)`, clipPath: `inset(-40px -40px ${cut}px -40px)` });
-        const open = frame(0, 0);
-        const shut = frame(shutBox.top - openBox.top, openBox.height - shutBox.height);
-        const slide = panel.animate(collapsed ? [open, shut] : [shut, open],
-            { id: 'slide', duration: PANEL_SLIDE_MS, easing: 'cubic-bezier(0.4, 0, 0.6, 1)', fill: 'forwards' });
-        slide.currentTime = PANEL_SLIDE_MS - elapsed; // turning round mid-way starts from there
-        slide.onfinish = () => {
-            panel.style.height = '';
-            slide.cancel();
+    const travel = openBox.height - shutBox.height;
+    if (travel > 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        if (collapsed) {
+            // until it has slid away
+            panel.style.height = `${openBox.height}px`;
+            content.style.visibility = 'visible';
+        }
+        const slide = (element, open, shut) => {
+            const animation = element.animate(collapsed ? [open, shut] : [shut, open],
+                { id: 'slide', duration: PANEL_SLIDE_MS, easing: 'cubic-bezier(0.4, 0, 0.6, 1)', fill: 'forwards' });
+            animation.currentTime = PANEL_SLIDE_MS - elapsed; // turning round mid-way starts from there
+            return animation;
+        };
+        let animations;
+        if (getComputedStyle(panel).flexDirection === 'column-reverse') {
+            // the panel's top edge comes down, and the controls move with it, behind the header
+            const edge = cut => ({ clipPath: `inset(${cut}px 0px 0px 0px round 16px)` });
+            const controls = y => ({ transform: `translateY(${y}px)`, clipPath: `inset(0px 0px ${y}px 0px)` });
+            animations = [slide(panel, edge(0), edge(travel)), slide(content, controls(0), controls(travel))];
+        } else {
+            // the negative insets leave the shadow visible
+            const frame = (y, cut) => ({ transform: `translateY(${y}px)`, clipPath: `inset(-40px -40px ${cut}px -40px)` });
+            animations = [slide(panel, frame(0, 0), frame(shutBox.top - openBox.top, travel))];
+        }
+        animations[0].onfinish = () => {
+            panel.style.height = content.style.visibility = '';
+            animations.forEach(animation => animation.cancel());
         };
     }
     // Close color picker when panel is collapsed (especially important on tablets)

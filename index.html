@@ -3243,6 +3243,29 @@
                 opacity: 1;
                 transform: translate(-50%, 0);
             }
+
+            /* Phones and tablets: the header stays at the bottom, within thumb reach, and the
+               controls slide out above it. Last, so it wins over the layouts above. */
+            @media (pointer: coarse) {
+                .control-panel {
+                    flex-direction: column-reverse;
+                    top: auto;
+                }
+
+                .panel-header {
+                    position: relative;
+                    z-index: 1;
+                }
+
+                /* nothing of the controls peeks out above a closed header */
+                .control-panel.collapsed .panel-content {
+                    visibility: hidden;
+                }
+
+                .scroll-button {
+                    bottom: 60px; /* above the header */
+                }
+            }
         </style>
         <script>
             window.ga=window.ga||function(){(ga.q=ga.q||[]).push(arguments)};ga.l=+new Date;
