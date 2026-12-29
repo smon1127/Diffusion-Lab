@@ -874,7 +874,7 @@ function setPanelCollapsed(collapsed) {
     const elapsed = running ? running.currentTime : PANEL_SLIDE_MS;
     panel.getAnimations().concat(content.getAnimations())
         .forEach(animation => animation.id === 'slide' && animation.cancel());
-    panel.style.height = content.style.visibility = '';
+    panel.style.height = content.style.display = '';
 
     const measure = shut => {
         panel.classList.toggle('collapsed', shut);
@@ -889,7 +889,7 @@ function setPanelCollapsed(collapsed) {
         if (collapsed) {
             // until it has slid away
             panel.style.height = `${openBox.height}px`;
-            content.style.visibility = 'visible';
+            content.style.display = 'block';
         }
         const slide = (element, open, shut) => {
             const animation = element.animate(collapsed ? [open, shut] : [shut, open],
@@ -900,7 +900,11 @@ function setPanelCollapsed(collapsed) {
         let animations;
         if (getComputedStyle(panel).flexDirection === 'column-reverse') {
             // the panel's top edge comes down, and the controls move with it, behind the header
-            const edge = cut => ({ clipPath: `inset(${cut}px 0px 0px 0px round 16px)` });
+            // rounded like the panel itself: in portrait its bottom corners are square
+            const style = getComputedStyle(panel);
+            const radius = [style.borderTopLeftRadius, style.borderTopRightRadius,
+                style.borderBottomRightRadius, style.borderBottomLeftRadius].join(' ');
+            const edge = cut => ({ clipPath: `inset(${cut}px 0px 0px 0px round ${radius})` });
             const controls = y => ({ transform: `translateY(${y}px)`, clipPath: `inset(0px 0px ${y}px 0px)` });
             animations = [slide(panel, edge(0), edge(travel)), slide(content, controls(0), controls(travel))];
         } else {
@@ -909,7 +913,7 @@ function setPanelCollapsed(collapsed) {
             animations = [slide(panel, frame(0, 0), frame(shutBox.top - openBox.top, travel))];
         }
         animations[0].onfinish = () => {
-            panel.style.height = content.style.visibility = '';
+            panel.style.height = content.style.display = '';
             animations.forEach(animation => animation.cancel());
         };
     }
