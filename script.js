@@ -238,7 +238,7 @@ let cameraState = {
 const layerOutput = { canvas: null, ctx: null, pacing: { last: 0 }, direct: false };
 // The Draw layer (see drawDrawLayer and initDrawInput)
 const DRAW_START_DISTANCE = 8; // px two fingers move before it's a line rather than a tap
-const drawing = { paint: null, line: null, alpha: 1, last: null, mouse: false, touch: null };
+const drawing = { paint: null, line: null, strokes: [], stroke: null, mouse: false, touch: null };
 let aiLoading = false; // the AI loader shows (connecting, warming up); the camera layer is hidden meanwhile
 
 // The page's layers (the only inputs) and the camera's background removal
@@ -5160,6 +5160,13 @@ window.addEventListener('keydown', e => {
     
     // Require Ctrl modifier for shortcuts to avoid conflicts with text input
     // Use only Ctrl key to avoid interfering with Mac Cmd shortcuts
+    // Undo the last stroke (Ctrl or Cmd, as usual for undo)
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && cameraLayerOn('draw')) {
+        e.preventDefault();
+        undoStroke();
+        return;
+    }
+
     if (e.ctrlKey) {
         if (e.code === 'KeyP') {
             e.preventDefault();
@@ -7521,12 +7528,8 @@ function showLayerControls(id, show) {
 function initLayerOutput() {
     drawing.paint = createSegmentationCanvas();
     drawing.line = createSegmentationCanvas();
-    fitDrawCanvas(drawing.paint);
-    fitDrawCanvas(drawing.line);
-    window.addEventListener('resize', () => {
-        fitDrawCanvas(drawing.paint);
-        fitDrawCanvas(drawing.line);
-    });
+    repaintDrawing();
+    window.addEventListener('resize', repaintDrawing);
     initDrawInput();
     layerOutput.canvas = document.getElementById('cameraCanvas');
     layerOutput.ctx = layerOutput.canvas.getContext('2d');
@@ -7579,68 +7582,97 @@ function drawLayer(ctx, id) {
     }
 }
 
-// Draw layer. Finished strokes are kept on `paint`; the stroke in progress is drawn opaque on
-// `line` and laid over it with the brush's opacity, so a see-through line has no darker joints.
+// Draw layer. The drawing is a list of strokes, so the last one can be undone; their points
+// are fractions of the window, so it stretches with the window like the other layers.
+// Finished strokes are painted on `paint`. The stroke in progress is drawn opaque on `line`
+// and laid over it with the brush's opacity, so a see-through line has no darker joints.
 function drawDrawLayer(ctx) {
-    const { paint, line, alpha } = drawing;
+    const { paint, line, stroke } = drawing;
     const { width, height } = ctx.canvas;
     ctx.drawImage(paint.canvas, 0, 0, width, height);
-    if (!drawing.last) return;
-    ctx.globalAlpha = alpha;
+    if (!stroke) return;
+    ctx.globalAlpha = stroke.alpha;
     ctx.drawImage(line.canvas, 0, 0, width, height);
     ctx.globalAlpha = 1;
 }
 
-// Both canvases follow the window; what's drawn stretches with it, like the other layers
-function fitDrawCanvas(layer) {
-    const { canvas } = layer;
-    if (canvas.width === window.innerWidth && canvas.height === window.innerHeight) return;
-    const old = createSegmentationCanvas();
-    old.canvas.width = canvas.width;
-    old.canvas.height = canvas.height;
-    if (canvas.width && canvas.height) old.ctx.drawImage(canvas, 0, 0);
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
-    if (old.canvas.width && old.canvas.height) layer.ctx.drawImage(old.canvas, 0, 0, canvas.width, canvas.height);
+// Sizes the canvases to the window and draws the strokes onto them
+function repaintDrawing() {
+    const { paint, line, strokes, stroke } = drawing;
+    for (const { canvas } of [paint, line]) {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+    }
+    for (const finished of strokes) {
+        drawLine(finished);
+        paintLine(finished);
+    }
+    if (stroke) drawLine(stroke);
 }
 
-function startStroke(point) {
-    fitDrawCanvas(drawing.paint);
-    fitDrawCanvas(drawing.line);
-    const color = config.DRAW_COLOR;
-    drawing.alpha = color.length === 9 ? parseInt(color.slice(7), 16) / 255 : 1;
+// A whole stroke on the line canvas, ready for more points
+function drawLine({ color, size, points }) {
     const ctx = drawing.line.ctx;
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-    ctx.strokeStyle = color.slice(0, 7);
-    ctx.lineWidth = config.DRAW_SIZE;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = size;
     ctx.lineCap = ctx.lineJoin = 'round';
-    drawing.last = point;
-    extendStroke(point);
+    points.forEach((point, i) => drawSegment(points[i - 1] || point, point));
 }
 
-function extendStroke(point) {
-    if (!drawing.last) return;
+function drawSegment(from, to) {
     const ctx = drawing.line.ctx;
+    const { width, height } = ctx.canvas;
     ctx.beginPath();
-    ctx.moveTo(drawing.last.x, drawing.last.y);
-    ctx.lineTo(point.x, point.y);
+    ctx.moveTo(from.x * width, from.y * height);
+    ctx.lineTo(to.x * width, to.y * height);
     ctx.stroke();
-    drawing.last = point;
 }
 
-function endStroke() {
-    if (!drawing.last) return;
-    drawing.last = null;
+function paintLine({ alpha }) {
     const ctx = drawing.paint.ctx;
-    ctx.globalAlpha = drawing.alpha;
+    ctx.globalAlpha = alpha;
     ctx.drawImage(drawing.line.canvas, 0, 0);
     ctx.globalAlpha = 1;
 }
 
+const windowFraction = ({ x, y }) => ({ x: x / window.innerWidth, y: y / window.innerHeight });
+
+function startStroke(point) {
+    const color = config.DRAW_COLOR;
+    drawing.stroke = {
+        color: color.slice(0, 7),
+        alpha: color.length === 9 ? parseInt(color.slice(7), 16) / 255 : 1,
+        size: config.DRAW_SIZE,
+        points: [windowFraction(point)]
+    };
+    drawLine(drawing.stroke);
+}
+
+function extendStroke(point) {
+    const stroke = drawing.stroke;
+    if (!stroke) return;
+    const next = windowFraction(point);
+    drawSegment(stroke.points[stroke.points.length - 1], next);
+    stroke.points.push(next);
+}
+
+function endStroke() {
+    const stroke = drawing.stroke;
+    if (!stroke) return;
+    drawing.stroke = null;
+    drawing.strokes.push(stroke);
+    paintLine(stroke);
+}
+
+function undoStroke() {
+    if (drawing.strokes.pop()) repaintDrawing();
+}
+
 function clearDrawing() {
-    drawing.last = null;
-    const { canvas, ctx } = drawing.paint;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawing.strokes = [];
+    drawing.stroke = null;
+    repaintDrawing();
 }
 
 // The picture itself: the canvases, or the bare page when the fluid canvas is hidden. Not
@@ -7725,7 +7757,8 @@ function fingerDistance(touches) {
     return Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
 }
 
-// A double tap with two fingers hides the menu and cursor, like Ctrl+H
+// A double tap with two fingers undoes the last stroke while the Draw layer is on, and
+// otherwise hides the menu and cursor, like Ctrl+H
 let lastTwoFingerTap = -Infinity;
 
 function twoFingerTap(time) {
@@ -7733,6 +7766,10 @@ function twoFingerTap(time) {
     lastTwoFingerTap = second ? -Infinity : time;
     if (navigator.vibrate) navigator.vibrate(second ? [100, 50, 100] : 50);
     if (!second) return;
+    if (cameraLayerOn('draw')) {
+        undoStroke();
+        return;
+    }
     toggleHideCursor();
     togglePanelVisibility();
 }
