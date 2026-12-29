@@ -239,6 +239,7 @@ const layerOutput = { canvas: null, ctx: null, pacing: { last: 0 }, direct: fals
 // The Draw layer (see drawDrawLayer and initDrawInput)
 const DRAW_START_DISTANCE = 8; // px two fingers move before it's a line rather than a tap
 const BRUSH_HOLD_MS = 300;     // two fingers held still this long: pinch sets the brush size
+const BRUSH_PREVIEW_MS = 700;  // the brush stays this long after the last desktop resize input
 const drawing = { paint: null, line: null, strokes: [], stroke: null, mouse: false, touch: null };
 let aiLoading = false; // the AI loader shows (connecting, warming up); the camera layer is hidden meanwhile
 
@@ -526,7 +527,7 @@ function initializeModernUI() {
 }
 
 function addSliderDragHandlers() {
-    const sliders = ['density', 'velocity', 'pressure', 'vorticity', 'splat', 'bloomIntensity', 'sunray', 'denoiseX', 'denoiseY', 'denoiseZ', 'inferenceSteps', 'seed', 'controlnetPose', 'controlnetHed', 'controlnetCanny', 'controlnetDepth', 'controlnetColor', 'guidanceScale', 'delta', 'animationInterval', 'chaos', 'breathing', 'colorLife', 'backgroundImageScale', 'mediaScale', 'videoInputScale', 'fluidMediaScale', 'fluidCameraScale', 'streamOpacity', 'audioReactivity', 'audioDelay', 'audioOpacity', 'audioColorful', 'audioEdgeSoftness', 'telegramWaitlistInterval', 'styleStrength', 'drawSize'];
+    const sliders = ['density', 'velocity', 'pressure', 'vorticity', 'splat', 'bloomIntensity', 'sunray', 'denoiseX', 'denoiseY', 'denoiseZ', 'inferenceSteps', 'seed', 'controlnetPose', 'controlnetHed', 'controlnetCanny', 'controlnetDepth', 'controlnetColor', 'guidanceScale', 'delta', 'animationInterval', 'chaos', 'breathing', 'colorLife', 'backgroundImageScale', 'mediaScale', 'videoInputScale', 'fluidMediaScale', 'fluidCameraScale', 'streamOpacity', 'audioReactivity', 'audioDelay', 'audioOpacity', 'audioColorful', 'audioEdgeSoftness', 'telegramWaitlistInterval', 'styleStrength'];
     
     sliders.forEach(slider => {
         const handle = document.getElementById(slider + 'Handle');
@@ -699,8 +700,7 @@ function updateSliderValue(sliderName, percentage, skipSave = false, updateInput
         'audioEdgeSoftness': { min: 0, max: 1, prop: 'AUDIO_EDGE_SOFTNESS', decimals: 2, handler: updateAudioEdgeSoftness },
         'streamOpacity': { min: 0, max: 1, prop: 'STREAM_OPACITY', decimals: 2, handler: updateStreamOpacity },
         'telegramWaitlistInterval': { min: 1, max: 30, prop: 'TELEGRAM_WAITLIST_INTERVAL', decimals: 0, handler: updateTelegramWaitlistInterval },
-        'styleStrength': { min: 0, max: 1, prop: 'STYLE_STRENGTH', decimals: 2 },
-        'drawSize': { min: 2, max: 100, prop: 'DRAW_SIZE', decimals: 0 }
+        'styleStrength': { min: 0, max: 1, prop: 'STYLE_STRENGTH', decimals: 2 }
     };
     
     const slider = sliderMap[sliderName];
@@ -795,8 +795,7 @@ function updateSliderPositions() {
         'audioEdgeSoftness': { prop: 'AUDIO_EDGE_SOFTNESS', min: 0, max: 1 },
         'telegramWaitlistInterval': { prop: 'TELEGRAM_WAITLIST_INTERVAL', min: 1, max: 30 },
         'styleStrength': { prop: 'STYLE_STRENGTH', min: 0, max: 1 },
-        'streamOpacity': { prop: 'STREAM_OPACITY', min: 0, max: 1 },
-        'drawSize': { prop: 'DRAW_SIZE', min: 2, max: 100 }
+        'streamOpacity': { prop: 'STREAM_OPACITY', min: 0, max: 1 }
     };
     
     Object.keys(sliderMap).forEach(sliderName => {
@@ -7428,7 +7427,6 @@ function syncLayers() {
     syncCameraLayer();
     syncMediaLayer();
     syncVideoInputLayer();
-    showLayerControls('drawControls', cameraLayerOn('draw'));
     syncAudioLayer();
     syncFluidLayer();
     layerOutput.direct = isFluidDirect();
@@ -7532,6 +7530,7 @@ function initLayerOutput() {
     repaintDrawing();
     window.addEventListener('resize', repaintDrawing);
     initDrawInput();
+    initBrushWheel();
     layerOutput.canvas = document.getElementById('cameraCanvas');
     layerOutput.ctx = layerOutput.canvas.getContext('2d');
     resizeLayerOutput();
@@ -7771,24 +7770,35 @@ function initDrawInput() {
     window.addEventListener('touchcancel', endTouch, true);
 }
 
-// The brush, shown between the two fingers while pinching sets its size
-function startBrushScale(gesture) {
-    gesture.tap = false;
+// The brush at its size, shown where it's being resized
+function showBrush({ x, y }) {
     const circle = document.createElement('div');
     circle.className = 'brush-preview';
-    circle.style.left = `${gesture.from.x}px`;
-    circle.style.top = `${gesture.from.y}px`;
+    circle.style.left = `${x}px`;
+    circle.style.top = `${y}px`;
     circle.style.width = circle.style.height = `${config.DRAW_SIZE}px`;
     circle.style.backgroundColor = config.DRAW_COLOR.slice(0, 7);
     document.body.appendChild(circle);
-    gesture.scale = { circle, size: config.DRAW_SIZE, spread: gesture.spreadNow || gesture.spread };
+    return circle;
+}
+
+// Not saved: the caller saves once the resizing is over
+function setBrushSize(size, circle) {
+    const next = Math.min(100, Math.max(2, size));
+    config.DRAW_SIZE = next;
+    showBrushSize();
+    circle.style.width = circle.style.height = `${next}px`;
+}
+
+// Two fingers held still: pinching them sets the size
+function startBrushScale(gesture) {
+    gesture.tap = false;
+    gesture.scale = { circle: showBrush(gesture.from), size: config.DRAW_SIZE, spread: gesture.spreadNow || gesture.spread };
     if (navigator.vibrate) navigator.vibrate(30);
 }
 
 function scaleBrush({ circle, size, spread }, distance) {
-    const next = Math.min(100, Math.max(2, size * distance / Math.max(spread, 1)));
-    updateSliderValue('drawSize', (next - 2) / 98, true); // saved when the fingers lift
-    circle.style.width = circle.style.height = `${next}px`;
+    setBrushSize(size * distance / Math.max(spread, 1), circle);
 }
 
 function endBrushScale(gesture) {
@@ -7796,6 +7806,47 @@ function endBrushScale(gesture) {
     gesture.scale.circle.remove();
     gesture.scale = null;
     saveConfig();
+}
+
+// The desktop counterpart, with the Draw layer on: a trackpad pinch or Shift+scroll over the
+// picture. The brush shows at the cursor until the input pauses.
+function initBrushWheel() {
+    let circle = null;
+    let timer = null;
+    const resize = (e, factor) => {
+        e.preventDefault(); // no page zoom or scroll
+        if (!circle) circle = showBrush({ x: e.clientX, y: e.clientY });
+        setBrushSize(config.DRAW_SIZE * factor, circle);
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            circle.remove();
+            circle = null;
+            saveConfig();
+        }, BRUSH_PREVIEW_MS);
+    };
+    const applies = e => cameraLayerOn('draw') && isDrawTarget(e.target);
+
+    // Chrome, Edge and Firefox report a trackpad pinch as ctrl+wheel
+    window.addEventListener('wheel', e => {
+        if (!(e.ctrlKey || e.shiftKey) || !applies(e)) return;
+        // Shift turns a mouse wheel sideways on some systems
+        const delta = (e.deltaY || e.deltaX) * (e.deltaMode === 1 ? 16 : 1);
+        // a mouse notch is far bigger than a pinch step
+        resize(e, Math.exp(-Math.max(-25, Math.min(25, delta)) / 100));
+    }, { passive: false });
+
+    // Safari on a Mac has its own pinch events. Touch devices fire them too, so not there.
+    if (navigator.maxTouchPoints) return;
+    let last = 1;
+    window.addEventListener('gesturestart', e => {
+        last = 1;
+        if (applies(e)) e.preventDefault();
+    }, { passive: false });
+    window.addEventListener('gesturechange', e => {
+        if (!applies(e)) return;
+        resize(e, e.scale / last);
+        last = e.scale;
+    }, { passive: false });
 }
 
 function fingerDistance(touches) {
@@ -7867,6 +7918,35 @@ function openDrawColorPicker() {
         setTimeout(() => backdrop.remove(), 400);
     }, { once: true });
     input.click();
+}
+
+// The size slider inside the color picker, shown when it's opened for the brush
+function initBrushSizeSlider() {
+    const picker = document.getElementById('clr-picker');
+    const input = document.getElementById('drawColorPicker');
+    const row = document.createElement('label');
+    row.className = 'brush-size-row';
+    row.innerHTML = 'Size <input type="range" id="brushSizeSlider" min="2" max="100" step="1"> <output id="brushSizeValue"></output>';
+    picker.insertBefore(row, picker.querySelector('.clr-swatches'));
+    const slider = row.querySelector('input');
+    slider.addEventListener('input', () => {
+        config.DRAW_SIZE = Number(slider.value);
+        showBrushSize();
+    });
+    slider.addEventListener('change', saveConfig);
+    // before Coloris opens and places the picker, so it has its full height
+    input.addEventListener('click', () => {
+        picker.classList.add('draw-picker');
+        showBrushSize();
+    });
+    input.addEventListener('close', () => picker.classList.remove('draw-picker'));
+}
+
+function showBrushSize() {
+    const slider = document.getElementById('brushSizeSlider');
+    if (!slider) return;
+    slider.value = config.DRAW_SIZE;
+    document.getElementById('brushSizeValue').textContent = Math.round(config.DRAW_SIZE);
 }
 
 function updateDrawColor(color) {
@@ -9349,7 +9429,6 @@ document.addEventListener('DOMContentLoaded', () => {
         // Media controls
         mediaScale: { min: 0.1, max: 2.0, updateFn: (v) => updateSliderValue('mediaScale', (v-0.1)/1.9, false, false), precision: 2 },
         videoInputScale: { min: 0.1, max: 2.0, updateFn: (v) => updateSliderValue('videoInputScale', (v-0.1)/1.9, false, false), precision: 2 },
-        drawSize: { min: 2, max: 100, updateFn: (v) => updateSliderValue('drawSize', (v-2)/98, false, false), precision: 0 },
         
         // Fluid background controls
         fluidMediaScale: { min: 0.1, max: 2.0, updateFn: updateFluidMediaScale, precision: 2 },
@@ -10459,6 +10538,10 @@ function initializeColorPickers() {
     if (drawColorPicker) {
         drawColorPicker.value = config.DRAW_COLOR;
         drawColorPicker.style.backgroundColor = config.DRAW_COLOR;
+        // Update Coloris if it's already initialized
+        if (window.Coloris) {
+            drawColorPicker.dispatchEvent(new Event('input', { bubbles: true }));
+        }
     }
 
     // The solid color layer (config.BACK_COLOR)
@@ -10618,6 +10701,7 @@ function initializeColoris() {
     });
     // The brush also has an opacity
     Coloris.setInstance('#drawColorPicker', { alpha: true });
+    initBrushSizeSlider();
 
     // Set up color picker click handling
     const staticColorPicker = document.getElementById('staticColorPicker');
