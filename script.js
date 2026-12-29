@@ -527,7 +527,7 @@ function initializeModernUI() {
 }
 
 function addSliderDragHandlers() {
-    const sliders = ['density', 'velocity', 'pressure', 'vorticity', 'splat', 'bloomIntensity', 'sunray', 'denoiseX', 'denoiseY', 'denoiseZ', 'inferenceSteps', 'seed', 'controlnetPose', 'controlnetHed', 'controlnetCanny', 'controlnetDepth', 'controlnetColor', 'guidanceScale', 'delta', 'animationInterval', 'chaos', 'breathing', 'colorLife', 'backgroundImageScale', 'mediaScale', 'videoInputScale', 'fluidMediaScale', 'fluidCameraScale', 'streamOpacity', 'audioReactivity', 'audioDelay', 'audioOpacity', 'audioColorful', 'audioEdgeSoftness', 'telegramWaitlistInterval', 'styleStrength', 'drawSize'];
+    const sliders = ['density', 'velocity', 'pressure', 'vorticity', 'splat', 'bloomIntensity', 'sunray', 'denoiseX', 'denoiseY', 'denoiseZ', 'inferenceSteps', 'seed', 'controlnetPose', 'controlnetHed', 'controlnetCanny', 'controlnetDepth', 'controlnetColor', 'guidanceScale', 'delta', 'animationInterval', 'chaos', 'breathing', 'colorLife', 'backgroundImageScale', 'mediaScale', 'videoInputScale', 'fluidMediaScale', 'fluidCameraScale', 'streamOpacity', 'audioReactivity', 'audioDelay', 'audioOpacity', 'audioColorful', 'audioEdgeSoftness', 'telegramWaitlistInterval', 'styleStrength'];
     
     sliders.forEach(slider => {
         const handle = document.getElementById(slider + 'Handle');
@@ -700,8 +700,7 @@ function updateSliderValue(sliderName, percentage, skipSave = false, updateInput
         'audioEdgeSoftness': { min: 0, max: 1, prop: 'AUDIO_EDGE_SOFTNESS', decimals: 2, handler: updateAudioEdgeSoftness },
         'streamOpacity': { min: 0, max: 1, prop: 'STREAM_OPACITY', decimals: 2, handler: updateStreamOpacity },
         'telegramWaitlistInterval': { min: 1, max: 30, prop: 'TELEGRAM_WAITLIST_INTERVAL', decimals: 0, handler: updateTelegramWaitlistInterval },
-        'styleStrength': { min: 0, max: 1, prop: 'STYLE_STRENGTH', decimals: 2 },
-        'drawSize': { min: 2, max: 100, prop: 'DRAW_SIZE', decimals: 0 }
+        'styleStrength': { min: 0, max: 1, prop: 'STYLE_STRENGTH', decimals: 2 }
     };
     
     const slider = sliderMap[sliderName];
@@ -796,8 +795,7 @@ function updateSliderPositions() {
         'audioEdgeSoftness': { prop: 'AUDIO_EDGE_SOFTNESS', min: 0, max: 1 },
         'telegramWaitlistInterval': { prop: 'TELEGRAM_WAITLIST_INTERVAL', min: 1, max: 30 },
         'styleStrength': { prop: 'STYLE_STRENGTH', min: 0, max: 1 },
-        'streamOpacity': { prop: 'STREAM_OPACITY', min: 0, max: 1 },
-        'drawSize': { prop: 'DRAW_SIZE', min: 2, max: 100 }
+        'streamOpacity': { prop: 'STREAM_OPACITY', min: 0, max: 1 }
     };
     
     Object.keys(sliderMap).forEach(sliderName => {
@@ -7429,7 +7427,6 @@ function syncLayers() {
     syncCameraLayer();
     syncMediaLayer();
     syncVideoInputLayer();
-    showLayerControls('drawControls', cameraLayerOn('draw'));
     syncAudioLayer();
     syncFluidLayer();
     layerOutput.direct = isFluidDirect();
@@ -7788,7 +7785,8 @@ function showBrush({ x, y }) {
 // Not saved: the caller saves once the resizing is over
 function setBrushSize(size, circle) {
     const next = Math.min(100, Math.max(2, size));
-    updateSliderValue('drawSize', (next - 2) / 98, true);
+    config.DRAW_SIZE = next;
+    showBrushSize();
     circle.style.width = circle.style.height = `${next}px`;
 }
 
@@ -7920,6 +7918,35 @@ function openDrawColorPicker() {
         setTimeout(() => backdrop.remove(), 400);
     }, { once: true });
     input.click();
+}
+
+// The size slider inside the color picker, shown when it's opened for the brush
+function initBrushSizeSlider() {
+    const picker = document.getElementById('clr-picker');
+    const input = document.getElementById('drawColorPicker');
+    const row = document.createElement('label');
+    row.className = 'brush-size-row';
+    row.innerHTML = 'Size <input type="range" id="brushSizeSlider" min="2" max="100" step="1"> <output id="brushSizeValue"></output>';
+    picker.insertBefore(row, picker.querySelector('.clr-swatches'));
+    const slider = row.querySelector('input');
+    slider.addEventListener('input', () => {
+        config.DRAW_SIZE = Number(slider.value);
+        showBrushSize();
+    });
+    slider.addEventListener('change', saveConfig);
+    // before Coloris opens and places the picker, so it has its full height
+    input.addEventListener('click', () => {
+        picker.classList.add('draw-picker');
+        showBrushSize();
+    });
+    input.addEventListener('close', () => picker.classList.remove('draw-picker'));
+}
+
+function showBrushSize() {
+    const slider = document.getElementById('brushSizeSlider');
+    if (!slider) return;
+    slider.value = config.DRAW_SIZE;
+    document.getElementById('brushSizeValue').textContent = Math.round(config.DRAW_SIZE);
 }
 
 function updateDrawColor(color) {
@@ -9402,7 +9429,6 @@ document.addEventListener('DOMContentLoaded', () => {
         // Media controls
         mediaScale: { min: 0.1, max: 2.0, updateFn: (v) => updateSliderValue('mediaScale', (v-0.1)/1.9, false, false), precision: 2 },
         videoInputScale: { min: 0.1, max: 2.0, updateFn: (v) => updateSliderValue('videoInputScale', (v-0.1)/1.9, false, false), precision: 2 },
-        drawSize: { min: 2, max: 100, updateFn: (v) => updateSliderValue('drawSize', (v-2)/98, false, false), precision: 0 },
         
         // Fluid background controls
         fluidMediaScale: { min: 0.1, max: 2.0, updateFn: updateFluidMediaScale, precision: 2 },
@@ -10512,6 +10538,10 @@ function initializeColorPickers() {
     if (drawColorPicker) {
         drawColorPicker.value = config.DRAW_COLOR;
         drawColorPicker.style.backgroundColor = config.DRAW_COLOR;
+        // Update Coloris if it's already initialized
+        if (window.Coloris) {
+            drawColorPicker.dispatchEvent(new Event('input', { bubbles: true }));
+        }
     }
 
     // The solid color layer (config.BACK_COLOR)
@@ -10671,6 +10701,7 @@ function initializeColoris() {
     });
     // The brush also has an opacity
     Coloris.setInstance('#drawColorPicker', { alpha: true });
+    initBrushSizeSlider();
 
     // Set up color picker click handling
     const staticColorPicker = document.getElementById('staticColorPicker');

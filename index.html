@@ -3220,6 +3220,54 @@
                 color: var(--accent-color);
             }
 
+            /* Draw row: the (i) sits right after the label, the buttons at the end */
+            .camera-layer[data-layer="draw"] label {
+                flex: none;
+            }
+
+            .camera-layer[data-layer="draw"] > .tooltip {
+                margin-right: auto; /* pushes the trash and the color to the end */
+            }
+
+            /* its click area only as wide as the swatch, so the trash sits next to it */
+            .camera-layer[data-layer="draw"] .clr-field,
+            .camera-layer[data-layer="draw"] .clr-field input {
+                width: 40px !important;
+            }
+
+            .camera-layer .camera-layer-clear {
+                display: flex;
+                align-items: center;
+                padding: 0;
+                border: none;
+                cursor: pointer;
+            }
+
+            .brush-size-row {
+                display: none;
+                width: 100%;
+                align-items: center;
+                gap: 8px;
+                padding: 4px 16px;
+                color: var(--text-primary);
+                font-size: 12px;
+            }
+
+            .clr-picker.draw-picker .brush-size-row {
+                display: flex;
+            }
+
+            .brush-size-row input {
+                flex: 1;
+                min-width: 0;
+                accent-color: var(--accent-color);
+            }
+
+            .brush-size-row output {
+                width: 24px;
+                text-align: right;
+            }
+
             /* The brush color picker opened from the panel header */
             .clr-picker.draw-centred {
                 position: fixed !important;
@@ -3753,7 +3801,12 @@
                             </li>
                             <li class="camera-layer" data-layer="draw">
                                 <span class="camera-layer-handle" title="Drag to reorder"><i class="fas fa-grip-vertical"></i></span>
-                                <label title="When on: Shift+drag, or drag with two fingers"><input type="checkbox" onchange="setCameraLayer('draw', this.checked)"> Draw</label>
+                                <label><input type="checkbox" onchange="setCameraLayer('draw', this.checked)"> Draw</label>
+                                <div class="tooltip"><span class="info-icon">i</span>
+                                    <span class="tooltiptext">Draw: Shift+drag or two-finger drag. Undo: Ctrl+Z or two-finger double tap. Size: trackpad pinch, Shift+scroll, or hold two fingers and pinch. Color: Shift+click or two-finger tap on "AI Controls".</span>
+                                </div>
+                                <button type="button" class="camera-layer-pick camera-layer-clear" title="Clear drawing" aria-label="Clear drawing" onclick="clearDrawing()"><i class="fas fa-trash"></i></button>
+                                <input type="text" id="drawColorPicker" class="color-input camera-layer-color" value="#ffffff" data-coloris readonly inputmode="none" style="background-color: #ffffff;">
                             </li>
                             <li class="camera-layer" data-layer="video">
                                 <span class="camera-layer-handle" title="Drag to reorder"><i class="fas fa-grip-vertical"></i></span>
@@ -3808,32 +3861,6 @@
                                 </div>
                             </div>
                         </div>
-                    </div>
-                </div>
-
-                <div class="draw-controls" id="drawControls" style="display: none;">
-                    <div class="control-group">
-                        <div class="group-title">Draw <div class="tooltip"><span class="info-icon">i</span>
-                            <span class="tooltiptext">Shift+drag, or drag with two fingers. Undo with Ctrl+Z or a two-finger double tap. Size: hold two fingers still, then pinch; on desktop, trackpad pinch or Shift+scroll. Shift+click or two-finger tap on "AI Controls" for the color.</span>
-                        </div></div>
-                        <div class="color-row">
-                            <div class="color-container full">
-                                <span class="color-label">Color</span>
-                                <input type="text" id="drawColorPicker" class="color-input" value="#ffffff" data-coloris readonly inputmode="none">
-                            </div>
-                        </div>
-                        <div class="control-item">
-                            <div class="control-label">
-                                <span>Size</span>
-                                <input type="text" class="control-value number-input" id="drawSizeValue" value="12" style="width: 45px; font-size: 12px; color: var(--accent-color); font-weight: 600; background: rgba(6, 163, 215, 0.1); padding: 2px 8px; border-radius: 4px; border: none; text-align: center; margin-left: 4px; outline: none;" />
-                            </div>
-                            <div class="slider-container" onclick="handleSliderClick(event, 'drawSize', 2, 100)" ontouchstart="handleSliderClick(event, 'drawSize', 2, 100); event.preventDefault();">
-                                <div class="slider-fill" id="drawSizeFill" style="width: 10%">
-                                    <div class="slider-handle" id="drawSizeHandle"></div>
-                                </div>
-                            </div>
-                        </div>
-                        <button class="modern-button" onclick="clearDrawing()">Clear</button>
                     </div>
                 </div>
 
