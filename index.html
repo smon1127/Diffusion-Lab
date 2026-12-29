@@ -3236,6 +3236,22 @@
                 touch-action: none;
             }
 
+            /* The brush, while pinching sets its size */
+            .brush-preview {
+                position: fixed;
+                transform: translate(-50%, -50%);
+                border-radius: 50%;
+                box-shadow: 0 0 0 2px #fff, 0 0 0 4px rgba(0, 0, 0, 0.5);
+                pointer-events: none;
+                z-index: 10000;
+                animation: brush-pulse 0.9s ease-in-out infinite alternate;
+            }
+
+            @keyframes brush-pulse {
+                from { opacity: 1; }
+                to { opacity: 0.35; }
+            }
+
             .camera-notice {
                 position: fixed;
                 left: 50%;
@@ -3798,7 +3814,7 @@
                 <div class="draw-controls" id="drawControls" style="display: none;">
                     <div class="control-group">
                         <div class="group-title">Draw <div class="tooltip"><span class="info-icon">i</span>
-                            <span class="tooltiptext">Shift+drag, or drag with two fingers. Undo with Ctrl+Z or a two-finger double tap. Shift+click or two-finger tap on "AI Controls" for the color.</span>
+                            <span class="tooltiptext">Shift+drag, or drag with two fingers. Undo with Ctrl+Z or a two-finger double tap. Size: hold two fingers still, then pinch. Shift+click or two-finger tap on "AI Controls" for the color.</span>
                         </div></div>
                         <div class="color-row">
                             <div class="color-container full">

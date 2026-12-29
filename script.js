@@ -238,6 +238,7 @@ let cameraState = {
 const layerOutput = { canvas: null, ctx: null, pacing: { last: 0 }, direct: false };
 // The Draw layer (see drawDrawLayer and initDrawInput)
 const DRAW_START_DISTANCE = 8; // px two fingers move before it's a line rather than a tap
+const BRUSH_HOLD_MS = 300;     // two fingers held still this long: pinch sets the brush size
 const drawing = { paint: null, line: null, strokes: [], stroke: null, mouse: false, touch: null };
 let aiLoading = false; // the AI loader shows (connecting, warming up); the camera layer is hidden meanwhile
 
@@ -7683,8 +7684,8 @@ function isDrawTarget(target) {
 }
 
 // With the Draw layer on: Shift+drag with a mouse, or a drag with two fingers (the line
-// follows the point between them). Listening in the capture phase, so the fluid doesn't get
-// the same input. Two-finger taps are counted with the layer off too.
+// follows the point between them); two fingers held still, then pinched, set the brush size.
+// Listening in the capture phase, so the fluid doesn't get the same input. Two-finger taps are counted with the layer off too.
 function initDrawInput() {
     window.addEventListener('pointerdown', e => {
         if (e.pointerType !== 'mouse' || e.button !== 0 || !e.shiftKey || !cameraLayerOn('draw') || !isDrawTarget(e.target)) return;
@@ -7713,7 +7714,10 @@ function initDrawInput() {
     window.addEventListener('touchstart', e => {
         const touches = onPicture(e);
         if (drawing.touch) {
-            if (touches.length > 2) drawing.touch.tap = false;
+            if (touches.length > 2) {
+                drawing.touch.tap = false;
+                clearTimeout(drawing.touch.hold);
+            }
             return;
         }
         if (touches.length !== 2) return;
@@ -7722,6 +7726,8 @@ function initDrawInput() {
         if (!draw) return;
         e.preventDefault();
         pointers.forEach(updatePointerUpData); // the first finger stops moving the fluid
+        const gesture = drawing.touch;
+        gesture.hold = setTimeout(() => startBrushScale(gesture), BRUSH_HOLD_MS);
     }, { capture: true, passive: false });
 
     window.addEventListener('touchmove', e => {
@@ -7731,11 +7737,19 @@ function initDrawInput() {
         const touches = onPicture(e);
         if (touches.length < 2) return;
         const point = midpoint(touches);
+        if (gesture.scale) {
+            scaleBrush(gesture.scale, fingerDistance(touches));
+            return;
+        }
         if (gesture.tap) {
             const moved = Math.hypot(point.x - gesture.from.x, point.y - gesture.from.y);
             const pinched = Math.abs(fingerDistance(touches) - gesture.spread);
-            if (moved < DRAW_START_DISTANCE && pinched < DRAW_START_DISTANCE) return;
+            if (moved < DRAW_START_DISTANCE && pinched < DRAW_START_DISTANCE) {
+                gesture.spreadNow = fingerDistance(touches);
+                return;
+            }
             gesture.tap = false;
+            clearTimeout(gesture.hold);
             if (gesture.draw) startStroke(gesture.from);
         }
         extendStroke(point); // does nothing without a stroke
@@ -7744,13 +7758,44 @@ function initDrawInput() {
     const endTouch = e => {
         const gesture = drawing.touch;
         if (!gesture) return;
-        if (onPicture(e).length < 2) endStroke();
+        if (onPicture(e).length < 2) {
+            clearTimeout(gesture.hold);
+            endStroke();
+            endBrushScale(gesture);
+        }
         if (onPicture(e).length) return;
         drawing.touch = null;
         if (e.type === 'touchend' && gesture.tap && e.timeStamp - gesture.time < 300) twoFingerTap(e.timeStamp);
     };
     window.addEventListener('touchend', endTouch, true);
     window.addEventListener('touchcancel', endTouch, true);
+}
+
+// The brush, shown between the two fingers while pinching sets its size
+function startBrushScale(gesture) {
+    gesture.tap = false;
+    const circle = document.createElement('div');
+    circle.className = 'brush-preview';
+    circle.style.left = `${gesture.from.x}px`;
+    circle.style.top = `${gesture.from.y}px`;
+    circle.style.width = circle.style.height = `${config.DRAW_SIZE}px`;
+    circle.style.backgroundColor = config.DRAW_COLOR.slice(0, 7);
+    document.body.appendChild(circle);
+    gesture.scale = { circle, size: config.DRAW_SIZE, spread: gesture.spreadNow || gesture.spread };
+    if (navigator.vibrate) navigator.vibrate(30);
+}
+
+function scaleBrush({ circle, size, spread }, distance) {
+    const next = Math.min(100, Math.max(2, size * distance / Math.max(spread, 1)));
+    updateSliderValue('drawSize', (next - 2) / 98, true); // saved when the fingers lift
+    circle.style.width = circle.style.height = `${next}px`;
+}
+
+function endBrushScale(gesture) {
+    if (!gesture.scale) return;
+    gesture.scale.circle.remove();
+    gesture.scale = null;
+    saveConfig();
 }
 
 function fingerDistance(touches) {
