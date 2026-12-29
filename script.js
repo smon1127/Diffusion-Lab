@@ -239,6 +239,7 @@ const layerOutput = { canvas: null, ctx: null, pacing: { last: 0 }, direct: fals
 // The Draw layer (see drawDrawLayer and initDrawInput)
 const DRAW_START_DISTANCE = 8; // px two fingers move before it's a line rather than a tap
 const BRUSH_HOLD_MS = 300;     // two fingers held still this long: pinch sets the brush size
+const BRUSH_PREVIEW_MS = 700;  // the brush stays this long after the last desktop resize input
 const drawing = { paint: null, line: null, strokes: [], stroke: null, mouse: false, touch: null };
 let aiLoading = false; // the AI loader shows (connecting, warming up); the camera layer is hidden meanwhile
 
@@ -7532,6 +7533,7 @@ function initLayerOutput() {
     repaintDrawing();
     window.addEventListener('resize', repaintDrawing);
     initDrawInput();
+    initBrushWheel();
     layerOutput.canvas = document.getElementById('cameraCanvas');
     layerOutput.ctx = layerOutput.canvas.getContext('2d');
     resizeLayerOutput();
@@ -7771,24 +7773,34 @@ function initDrawInput() {
     window.addEventListener('touchcancel', endTouch, true);
 }
 
-// The brush, shown between the two fingers while pinching sets its size
-function startBrushScale(gesture) {
-    gesture.tap = false;
+// The brush at its size, shown where it's being resized
+function showBrush({ x, y }) {
     const circle = document.createElement('div');
     circle.className = 'brush-preview';
-    circle.style.left = `${gesture.from.x}px`;
-    circle.style.top = `${gesture.from.y}px`;
+    circle.style.left = `${x}px`;
+    circle.style.top = `${y}px`;
     circle.style.width = circle.style.height = `${config.DRAW_SIZE}px`;
     circle.style.backgroundColor = config.DRAW_COLOR.slice(0, 7);
     document.body.appendChild(circle);
-    gesture.scale = { circle, size: config.DRAW_SIZE, spread: gesture.spreadNow || gesture.spread };
+    return circle;
+}
+
+// Not saved: the caller saves once the resizing is over
+function setBrushSize(size, circle) {
+    const next = Math.min(100, Math.max(2, size));
+    updateSliderValue('drawSize', (next - 2) / 98, true);
+    circle.style.width = circle.style.height = `${next}px`;
+}
+
+// Two fingers held still: pinching them sets the size
+function startBrushScale(gesture) {
+    gesture.tap = false;
+    gesture.scale = { circle: showBrush(gesture.from), size: config.DRAW_SIZE, spread: gesture.spreadNow || gesture.spread };
     if (navigator.vibrate) navigator.vibrate(30);
 }
 
 function scaleBrush({ circle, size, spread }, distance) {
-    const next = Math.min(100, Math.max(2, size * distance / Math.max(spread, 1)));
-    updateSliderValue('drawSize', (next - 2) / 98, true); // saved when the fingers lift
-    circle.style.width = circle.style.height = `${next}px`;
+    setBrushSize(size * distance / Math.max(spread, 1), circle);
 }
 
 function endBrushScale(gesture) {
@@ -7796,6 +7808,47 @@ function endBrushScale(gesture) {
     gesture.scale.circle.remove();
     gesture.scale = null;
     saveConfig();
+}
+
+// The desktop counterpart, with the Draw layer on: a trackpad pinch or Shift+scroll over the
+// picture. The brush shows at the cursor until the input pauses.
+function initBrushWheel() {
+    let circle = null;
+    let timer = null;
+    const resize = (e, factor) => {
+        e.preventDefault(); // no page zoom or scroll
+        if (!circle) circle = showBrush({ x: e.clientX, y: e.clientY });
+        setBrushSize(config.DRAW_SIZE * factor, circle);
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            circle.remove();
+            circle = null;
+            saveConfig();
+        }, BRUSH_PREVIEW_MS);
+    };
+    const applies = e => cameraLayerOn('draw') && isDrawTarget(e.target);
+
+    // Chrome, Edge and Firefox report a trackpad pinch as ctrl+wheel
+    window.addEventListener('wheel', e => {
+        if (!(e.ctrlKey || e.shiftKey) || !applies(e)) return;
+        // Shift turns a mouse wheel sideways on some systems
+        const delta = (e.deltaY || e.deltaX) * (e.deltaMode === 1 ? 16 : 1);
+        // a mouse notch is far bigger than a pinch step
+        resize(e, Math.exp(-Math.max(-25, Math.min(25, delta)) / 100));
+    }, { passive: false });
+
+    // Safari on a Mac has its own pinch events. Touch devices fire them too, so not there.
+    if (navigator.maxTouchPoints) return;
+    let last = 1;
+    window.addEventListener('gesturestart', e => {
+        last = 1;
+        if (applies(e)) e.preventDefault();
+    }, { passive: false });
+    window.addEventListener('gesturechange', e => {
+        if (!applies(e)) return;
+        resize(e, e.scale / last);
+        last = e.scale;
+    }, { passive: false });
 }
 
 function fingerDistance(touches) {
