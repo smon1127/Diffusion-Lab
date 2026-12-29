@@ -148,6 +148,8 @@ const commonParams = {
     MEDIA_SCALE: 1.0,             // Media layer width, as a share of the screen width
     VIDEO_INPUT_DEVICE_ID: null,  // Video input layer: the chosen video device (null = not chosen yet)
     VIDEO_INPUT_SCALE: 1.0,       // Video input layer width, as a share of the screen width
+    DRAW_COLOR: '#ffffff',       // Draw layer: brush color, with opacity as #rrggbbaa
+    DRAW_SIZE: 12,                // brush width, px
     // Layer settings
     CAMERA_REMOVE_BG: true,       // camera layer: Remove background
     CAMERA_BLOOM: false,          // with the camera on, the fluid has its own Bloom / Sunrays
@@ -234,6 +236,9 @@ let cameraState = {
 // shown straight from the fluid canvas instead, at its full resolution and frame rate.
 // Declared up here because update() reads it and first runs while the script loads.
 const layerOutput = { canvas: null, ctx: null, pacing: { last: 0 }, direct: false };
+// The Draw layer (see drawDrawLayer and initDrawInput)
+const DRAW_START_DISTANCE = 8; // px two fingers move before it's a line rather than a tap
+const drawing = { paint: null, line: null, alpha: 1, last: null, mouse: false, touch: null };
 let aiLoading = false; // the AI loader shows (connecting, warming up); the camera layer is hidden meanwhile
 
 // The page's layers (the only inputs) and the camera's background removal
@@ -244,6 +249,7 @@ let cameraSegmentation = {
     layers: [
         { id: 'camera', on: true },
         { id: 'media', on: false },  // the image / video chosen for it (kept in IndexedDB)
+        { id: 'draw', on: false },
         { id: 'video', on: false },  // a video device, e.g. an NDI or OBS virtual camera
         { id: 'audio', on: false },  // off by default: it asks for the microphone
         { id: 'fluid', on: true },
@@ -519,7 +525,7 @@ function initializeModernUI() {
 }
 
 function addSliderDragHandlers() {
-    const sliders = ['density', 'velocity', 'pressure', 'vorticity', 'splat', 'bloomIntensity', 'sunray', 'denoiseX', 'denoiseY', 'denoiseZ', 'inferenceSteps', 'seed', 'controlnetPose', 'controlnetHed', 'controlnetCanny', 'controlnetDepth', 'controlnetColor', 'guidanceScale', 'delta', 'animationInterval', 'chaos', 'breathing', 'colorLife', 'backgroundImageScale', 'mediaScale', 'videoInputScale', 'fluidMediaScale', 'fluidCameraScale', 'streamOpacity', 'audioReactivity', 'audioDelay', 'audioOpacity', 'audioColorful', 'audioEdgeSoftness', 'telegramWaitlistInterval', 'styleStrength'];
+    const sliders = ['density', 'velocity', 'pressure', 'vorticity', 'splat', 'bloomIntensity', 'sunray', 'denoiseX', 'denoiseY', 'denoiseZ', 'inferenceSteps', 'seed', 'controlnetPose', 'controlnetHed', 'controlnetCanny', 'controlnetDepth', 'controlnetColor', 'guidanceScale', 'delta', 'animationInterval', 'chaos', 'breathing', 'colorLife', 'backgroundImageScale', 'mediaScale', 'videoInputScale', 'fluidMediaScale', 'fluidCameraScale', 'streamOpacity', 'audioReactivity', 'audioDelay', 'audioOpacity', 'audioColorful', 'audioEdgeSoftness', 'telegramWaitlistInterval', 'styleStrength', 'drawSize'];
     
     sliders.forEach(slider => {
         const handle = document.getElementById(slider + 'Handle');
@@ -692,7 +698,8 @@ function updateSliderValue(sliderName, percentage, skipSave = false, updateInput
         'audioEdgeSoftness': { min: 0, max: 1, prop: 'AUDIO_EDGE_SOFTNESS', decimals: 2, handler: updateAudioEdgeSoftness },
         'streamOpacity': { min: 0, max: 1, prop: 'STREAM_OPACITY', decimals: 2, handler: updateStreamOpacity },
         'telegramWaitlistInterval': { min: 1, max: 30, prop: 'TELEGRAM_WAITLIST_INTERVAL', decimals: 0, handler: updateTelegramWaitlistInterval },
-        'styleStrength': { min: 0, max: 1, prop: 'STYLE_STRENGTH', decimals: 2 }
+        'styleStrength': { min: 0, max: 1, prop: 'STYLE_STRENGTH', decimals: 2 },
+        'drawSize': { min: 2, max: 100, prop: 'DRAW_SIZE', decimals: 0 }
     };
     
     const slider = sliderMap[sliderName];
@@ -787,7 +794,8 @@ function updateSliderPositions() {
         'audioEdgeSoftness': { prop: 'AUDIO_EDGE_SOFTNESS', min: 0, max: 1 },
         'telegramWaitlistInterval': { prop: 'TELEGRAM_WAITLIST_INTERVAL', min: 1, max: 30 },
         'styleStrength': { prop: 'STYLE_STRENGTH', min: 0, max: 1 },
-        'streamOpacity': { prop: 'STREAM_OPACITY', min: 0, max: 1 }
+        'streamOpacity': { prop: 'STREAM_OPACITY', min: 0, max: 1 },
+        'drawSize': { prop: 'DRAW_SIZE', min: 2, max: 100 }
     };
     
     Object.keys(sliderMap).forEach(sliderName => {
@@ -5016,6 +5024,7 @@ canvas.addEventListener('mousedown', e => {
 window.addEventListener('pointermove', e => {
     if (e.pointerType !== 'mouse') return; // touch has its own handlers
     let pointer = pointers[0];
+    if (drawing.mouse) return;
     
     // Allow movement without clicking when velocity drawing is enabled
     if (!pointer.down && !config.VELOCITY_DRAWING) return;
@@ -5045,6 +5054,7 @@ window.addEventListener('mouseup', () => {
 
 canvas.addEventListener('touchstart', e => {
     e.preventDefault();
+    if (drawing.touch?.draw) return; // two fingers draw
     const touches = e.targetTouches;
     
     // Enhanced mobile touch handling
@@ -5055,37 +5065,6 @@ canvas.addEventListener('touchstart', e => {
         console.log('🔍 MOBILE DEBUG: Canvas touchstart with', touches.length, 'touches');
         console.log('🔍 Touch coordinates:', touches[0] ? {x: touches[0].clientX, y: touches[0].clientY} : 'none');
         console.log('🔍 Canvas dimensions:', {width: canvas.clientWidth, height: canvas.clientHeight});
-        
-        // 2-finger double tap detection for hiding panel and cursor
-        if (touches.length === 2) {
-            const currentTime = Date.now();
-            
-            // Check if this is a second tap within 300ms
-            if (window.twoFingerFirstTap && (currentTime - window.twoFingerFirstTap) < 300) {
-                console.log('🔍 MOBILE DEBUG: 2-finger double tap detected');
-                
-                // Trigger the same functionality as Ctrl+H
-                toggleHideCursor();
-                togglePanelVisibility();
-                
-                // Add haptic feedback for successful double tap
-                if (navigator.vibrate) {
-                    navigator.vibrate([100, 50, 100]); // Success pattern
-                }
-                
-                // Reset the first tap
-                window.twoFingerFirstTap = null;
-            } else {
-                // Store the first tap time
-                window.twoFingerFirstTap = currentTime;
-                console.log('🔍 MOBILE DEBUG: 2-finger first tap detected');
-                
-                // Add haptic feedback for first tap
-                if (navigator.vibrate) {
-                    navigator.vibrate(50); // Single vibration for first tap
-                }
-            }
-        }
         
         // Add haptic feedback if available (but not for 2-finger tap)
         if (navigator.vibrate && touches.length < 2) {
@@ -5118,6 +5097,7 @@ canvas.addEventListener('touchstart', e => {
 
 canvas.addEventListener('touchmove', e => {
     e.preventDefault();
+    if (drawing.touch?.draw) return;
     const touches = e.targetTouches;
     
     // Mobile-optimized touch move handling
@@ -5158,16 +5138,6 @@ canvas.addEventListener('touchmove', e => {
 
 window.addEventListener('touchend', e => {
     const touches = e.changedTouches;
-    
-    // Handle 2-finger double tap timeout (reset if too much time passes)
-    if (isMobile() && window.twoFingerFirstTap) {
-        const timeSinceFirstTap = Date.now() - window.twoFingerFirstTap;
-        if (timeSinceFirstTap > 300) {
-            // Reset if more than 300ms has passed
-            window.twoFingerFirstTap = null;
-            console.log('🔍 MOBILE DEBUG: 2-finger tap timeout, resetting');
-        }
-    }
     
     for (let i = 0; i < touches.length; i++)
     {
@@ -7450,6 +7420,7 @@ function syncLayers() {
     syncCameraLayer();
     syncMediaLayer();
     syncVideoInputLayer();
+    showLayerControls('drawControls', cameraLayerOn('draw'));
     syncAudioLayer();
     syncFluidLayer();
     layerOutput.direct = isFluidDirect();
@@ -7548,6 +7519,15 @@ function showLayerControls(id, show) {
 }
 
 function initLayerOutput() {
+    drawing.paint = createSegmentationCanvas();
+    drawing.line = createSegmentationCanvas();
+    fitDrawCanvas(drawing.paint);
+    fitDrawCanvas(drawing.line);
+    window.addEventListener('resize', () => {
+        fitDrawCanvas(drawing.paint);
+        fitDrawCanvas(drawing.line);
+    });
+    initDrawInput();
     layerOutput.canvas = document.getElementById('cameraCanvas');
     layerOutput.ctx = layerOutput.canvas.getContext('2d');
     resizeLayerOutput();
@@ -7588,6 +7568,8 @@ function drawLayer(ctx, id) {
         drawCameraLayerMedia(ctx);
     } else if (id === 'video') {
         drawVideoInputLayer(ctx);
+    } else if (id === 'draw') {
+        drawDrawLayer(ctx);
     } else if (id === 'color') {
         ctx.fillStyle = rgbToHex(config.BACK_COLOR.r, config.BACK_COLOR.g, config.BACK_COLOR.b);
         ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -7595,6 +7577,222 @@ function drawLayer(ctx, id) {
         const frame = cameraSegmentation[id + 'Frame']; // fluidFrame, audioFrame
         if (frame) ctx.drawImage(frame.canvas, 0, 0, ctx.canvas.width, ctx.canvas.height);
     }
+}
+
+// Draw layer. Finished strokes are kept on `paint`; the stroke in progress is drawn opaque on
+// `line` and laid over it with the brush's opacity, so a see-through line has no darker joints.
+function drawDrawLayer(ctx) {
+    const { paint, line, alpha } = drawing;
+    const { width, height } = ctx.canvas;
+    ctx.drawImage(paint.canvas, 0, 0, width, height);
+    if (!drawing.last) return;
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(line.canvas, 0, 0, width, height);
+    ctx.globalAlpha = 1;
+}
+
+// Both canvases follow the window; what's drawn stretches with it, like the other layers
+function fitDrawCanvas(layer) {
+    const { canvas } = layer;
+    if (canvas.width === window.innerWidth && canvas.height === window.innerHeight) return;
+    const old = createSegmentationCanvas();
+    old.canvas.width = canvas.width;
+    old.canvas.height = canvas.height;
+    if (canvas.width && canvas.height) old.ctx.drawImage(canvas, 0, 0);
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    if (old.canvas.width && old.canvas.height) layer.ctx.drawImage(old.canvas, 0, 0, canvas.width, canvas.height);
+}
+
+function startStroke(point) {
+    fitDrawCanvas(drawing.paint);
+    fitDrawCanvas(drawing.line);
+    const color = config.DRAW_COLOR;
+    drawing.alpha = color.length === 9 ? parseInt(color.slice(7), 16) / 255 : 1;
+    const ctx = drawing.line.ctx;
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.strokeStyle = color.slice(0, 7);
+    ctx.lineWidth = config.DRAW_SIZE;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    drawing.last = point;
+    extendStroke(point);
+}
+
+function extendStroke(point) {
+    if (!drawing.last) return;
+    const ctx = drawing.line.ctx;
+    ctx.beginPath();
+    ctx.moveTo(drawing.last.x, drawing.last.y);
+    ctx.lineTo(point.x, point.y);
+    ctx.stroke();
+    drawing.last = point;
+}
+
+function endStroke() {
+    if (!drawing.last) return;
+    drawing.last = null;
+    const ctx = drawing.paint.ctx;
+    ctx.globalAlpha = drawing.alpha;
+    ctx.drawImage(drawing.line.canvas, 0, 0);
+    ctx.globalAlpha = 1;
+}
+
+function clearDrawing() {
+    drawing.last = null;
+    const { canvas, ctx } = drawing.paint;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+// The picture itself: the canvases, or the bare page when the fluid canvas is hidden. Not
+// the menu or other controls.
+function isDrawTarget(target) {
+    return target === canvas || target === layerOutput.canvas ||
+        target === document.body || target === document.documentElement;
+}
+
+// With the Draw layer on: Shift+drag with a mouse, or a drag with two fingers (the line
+// follows the point between them). Listening in the capture phase, so the fluid doesn't get
+// the same input. Two-finger taps are counted with the layer off too.
+function initDrawInput() {
+    window.addEventListener('pointerdown', e => {
+        if (e.pointerType !== 'mouse' || e.button !== 0 || !e.shiftKey || !cameraLayerOn('draw') || !isDrawTarget(e.target)) return;
+        e.preventDefault(); // no mousedown, so no splat
+        drawing.mouse = true;
+        startStroke({ x: e.clientX, y: e.clientY });
+    }, true);
+    window.addEventListener('pointermove', e => {
+        if (drawing.mouse && e.pointerType === 'mouse') extendStroke({ x: e.clientX, y: e.clientY });
+    }, true);
+    const endMouse = () => {
+        if (!drawing.mouse) return;
+        drawing.mouse = false;
+        endStroke();
+    };
+    window.addEventListener('pointerup', endMouse, true);
+    window.addEventListener('pointercancel', endMouse, true);
+    window.addEventListener('blur', endMouse);
+
+    const midpoint = touches => ({
+        x: (touches[0].clientX + touches[1].clientX) / 2,
+        y: (touches[0].clientY + touches[1].clientY) / 2
+    });
+    const onPicture = e => Array.from(e.touches).filter(t => isDrawTarget(t.target));
+
+    window.addEventListener('touchstart', e => {
+        const touches = onPicture(e);
+        if (drawing.touch) {
+            if (touches.length > 2) drawing.touch.tap = false;
+            return;
+        }
+        if (touches.length !== 2) return;
+        const draw = cameraLayerOn('draw');
+        drawing.touch = { from: midpoint(touches), spread: fingerDistance(touches), time: e.timeStamp, tap: true, draw };
+        if (!draw) return;
+        e.preventDefault();
+        pointers.forEach(updatePointerUpData); // the first finger stops moving the fluid
+    }, { capture: true, passive: false });
+
+    window.addEventListener('touchmove', e => {
+        const gesture = drawing.touch;
+        if (!gesture) return;
+        if (gesture.draw) e.preventDefault();
+        const touches = onPicture(e);
+        if (touches.length < 2) return;
+        const point = midpoint(touches);
+        if (gesture.tap) {
+            const moved = Math.hypot(point.x - gesture.from.x, point.y - gesture.from.y);
+            const pinched = Math.abs(fingerDistance(touches) - gesture.spread);
+            if (moved < DRAW_START_DISTANCE && pinched < DRAW_START_DISTANCE) return;
+            gesture.tap = false;
+            if (gesture.draw) startStroke(gesture.from);
+        }
+        extendStroke(point); // does nothing without a stroke
+    }, { capture: true, passive: false });
+
+    const endTouch = e => {
+        const gesture = drawing.touch;
+        if (!gesture) return;
+        if (onPicture(e).length < 2) endStroke();
+        if (onPicture(e).length) return;
+        drawing.touch = null;
+        if (e.type === 'touchend' && gesture.tap && e.timeStamp - gesture.time < 300) twoFingerTap(e.timeStamp);
+    };
+    window.addEventListener('touchend', endTouch, true);
+    window.addEventListener('touchcancel', endTouch, true);
+}
+
+function fingerDistance(touches) {
+    return Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
+}
+
+// A double tap with two fingers hides the menu and cursor, like Ctrl+H
+let lastTwoFingerTap = -Infinity;
+
+function twoFingerTap(time) {
+    const second = time - lastTwoFingerTap < 400;
+    lastTwoFingerTap = second ? -Infinity : time;
+    if (navigator.vibrate) navigator.vibrate(second ? [100, 50, 100] : 50);
+    if (!second) return;
+    toggleHideCursor();
+    togglePanelVisibility();
+}
+
+// The panel header: a tap or click opens and closes the menu. With the Draw layer on, a tap
+// with two fingers or Shift+click opens the brush color picker instead.
+function initPanelHeader() {
+    const header = document.querySelector('.panel-header');
+    let gesture = null;
+    // not targetTouches: that only counts the fingers on the same child element
+    const onHeader = e => Array.from(e.touches).filter(t => header.contains(t.target)).length;
+    header.addEventListener('click', e => e.shiftKey && cameraLayerOn('draw') ? openDrawColorPicker() : safeTogglePanel());
+    header.addEventListener('touchstart', e => {
+        if (!gesture) gesture = { x: e.touches[0].clientX, y: e.touches[0].clientY, fingers: 0, moved: false };
+        gesture.fingers = Math.max(gesture.fingers, onHeader(e));
+    }, { passive: true });
+    header.addEventListener('touchmove', e => {
+        const touch = e.touches[0];
+        if (gesture && Math.hypot(touch.clientX - gesture.x, touch.clientY - gesture.y) > 10) gesture.moved = true;
+    }, { passive: true });
+    header.addEventListener('touchend', e => {
+        e.preventDefault(); // no click as well
+        if (!gesture || onHeader(e)) return;
+        const { fingers, moved } = gesture;
+        gesture = null;
+        if (moved) return; // a pull down, see initializeMobilePanelGestures
+        if (fingers > 1 && cameraLayerOn('draw')) openDrawColorPicker();
+        else safeTogglePanel();
+    }, { passive: false });
+    header.addEventListener('touchcancel', () => { gesture = null; });
+}
+
+// The Draw layer's color picker, in the middle of the screen. The backdrop takes the
+// click or tap that closes it, so nothing underneath reacts.
+function openDrawColorPicker() {
+    const input = document.getElementById('drawColorPicker');
+    const picker = document.getElementById('clr-picker');
+    if (!input || !picker) return;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'draw-picker-backdrop';
+    backdrop.addEventListener('click', () => {
+        Coloris.close();
+        backdrop.remove();
+    });
+    document.body.appendChild(backdrop);
+    picker.classList.add('draw-centred');
+    input.addEventListener('close', () => {
+        picker.classList.remove('draw-centred');
+        // after the click that closed it has been delivered to the backdrop
+        setTimeout(() => backdrop.remove(), 400);
+    }, { once: true });
+    input.click();
+}
+
+function updateDrawColor(color) {
+    config.DRAW_COLOR = color;
+    const swatch = document.getElementById('drawColorPicker');
+    swatch.value = color;
+    swatch.style.backgroundColor = color;
+    saveConfig();
 }
 
 // The camera, mirrored and filling the screen. With Remove background on it's the cut-out
@@ -9069,6 +9267,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Media controls
         mediaScale: { min: 0.1, max: 2.0, updateFn: (v) => updateSliderValue('mediaScale', (v-0.1)/1.9, false, false), precision: 2 },
         videoInputScale: { min: 0.1, max: 2.0, updateFn: (v) => updateSliderValue('videoInputScale', (v-0.1)/1.9, false, false), precision: 2 },
+        drawSize: { min: 2, max: 100, updateFn: (v) => updateSliderValue('drawSize', (v-2)/98, false, false), precision: 0 },
         
         // Fluid background controls
         fluidMediaScale: { min: 0.1, max: 2.0, updateFn: updateFluidMediaScale, precision: 2 },
@@ -9890,6 +10089,8 @@ function resetValues() {
         config.SUNRAYS = true;
         config.STATIC_COLOR = { r: 0, g: 0.831, b: 1 }; // Default cyan color
         config.BACK_COLOR = { r: 0, g: 0, b: 0 }; // Default black background
+        config.DRAW_COLOR = '#ffffff';
+        config.DRAW_SIZE = 12;
         
         // Restore telegram settings
         config.TELEGRAM_RECEIVE = currentTelegramReceive;
@@ -10171,6 +10372,13 @@ function initializeColorPickers() {
         }
     }
     
+    // The Draw layer's brush
+    const drawColorPicker = document.getElementById('drawColorPicker');
+    if (drawColorPicker) {
+        drawColorPicker.value = config.DRAW_COLOR;
+        drawColorPicker.style.backgroundColor = config.DRAW_COLOR;
+    }
+
     // The solid color layer (config.BACK_COLOR)
     const colorLayerPicker = document.getElementById('cameraBackgroundColorPicker');
     if (colorLayerPicker) {
@@ -10265,6 +10473,7 @@ document.addEventListener('DOMContentLoaded', () => {
         initializeMobileDebug();
         
         
+        initPanelHeader();
         initCameraLayers();
         initLayers();
     } catch (err) {
@@ -10320,9 +10529,13 @@ function initializeColoris() {
                 updateBackgroundColor(color);
             } else if (input.id === 'audioBlobColorPicker') {
                 updateAudioBlobColor(color);
+            } else if (input.id === 'drawColorPicker') {
+                updateDrawColor(color);
             }
         }
     });
+    // The brush also has an opacity
+    Coloris.setInstance('#drawColorPicker', { alpha: true });
 
     // Set up color picker click handling
     const staticColorPicker = document.getElementById('staticColorPicker');
@@ -10365,6 +10578,7 @@ function initializeColoris() {
     const audioBlobColorPicker = document.getElementById('audioBlobColorPicker');
     setupColorPickerEvents(audioBlobColorPicker);
     setupColorPickerEvents(document.getElementById('cameraBackgroundColorPicker'));
+    setupColorPickerEvents(document.getElementById('drawColorPicker'));
 
     console.log('Coloris initialized successfully');
 }
