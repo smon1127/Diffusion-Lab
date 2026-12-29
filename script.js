@@ -5054,7 +5054,7 @@ window.addEventListener('mouseup', () => {
 
 canvas.addEventListener('touchstart', e => {
     e.preventDefault();
-    if (drawing.touch) return; // two fingers draw
+    if (drawing.touch?.draw) return; // two fingers draw
     const touches = e.targetTouches;
     
     // Enhanced mobile touch handling
@@ -5097,7 +5097,7 @@ canvas.addEventListener('touchstart', e => {
 
 canvas.addEventListener('touchmove', e => {
     e.preventDefault();
-    if (drawing.touch) return;
+    if (drawing.touch?.draw) return;
     const touches = e.targetTouches;
     
     // Mobile-optimized touch move handling
@@ -7615,8 +7615,6 @@ function startStroke(point) {
     ctx.lineWidth = config.DRAW_SIZE;
     ctx.lineCap = ctx.lineJoin = 'round';
     drawing.last = point;
-    // Drawing shows the layer
-    if (!cameraLayerOn('draw')) toggleLayer('draw');
     extendStroke(point);
 }
 
@@ -7652,11 +7650,12 @@ function isDrawTarget(target) {
         target === document.body || target === document.documentElement;
 }
 
-// Shift+drag with a mouse, or a drag with two fingers (the line follows the point between them).
-// Listening in the capture phase, so the fluid doesn't get the same input.
+// With the Draw layer on: Shift+drag with a mouse, or a drag with two fingers (the line
+// follows the point between them). Listening in the capture phase, so the fluid doesn't get
+// the same input. Two-finger taps are counted with the layer off too.
 function initDrawInput() {
     window.addEventListener('pointerdown', e => {
-        if (e.pointerType !== 'mouse' || e.button !== 0 || !e.shiftKey || !isDrawTarget(e.target)) return;
+        if (e.pointerType !== 'mouse' || e.button !== 0 || !e.shiftKey || !cameraLayerOn('draw') || !isDrawTarget(e.target)) return;
         e.preventDefault(); // no mousedown, so no splat
         drawing.mouse = true;
         startStroke({ x: e.clientX, y: e.clientY });
@@ -7686,15 +7685,17 @@ function initDrawInput() {
             return;
         }
         if (touches.length !== 2) return;
+        const draw = cameraLayerOn('draw');
+        drawing.touch = { from: midpoint(touches), spread: fingerDistance(touches), time: e.timeStamp, tap: true, draw };
+        if (!draw) return;
         e.preventDefault();
-        drawing.touch = { from: midpoint(touches), spread: fingerDistance(touches), time: e.timeStamp, tap: true };
         pointers.forEach(updatePointerUpData); // the first finger stops moving the fluid
     }, { capture: true, passive: false });
 
     window.addEventListener('touchmove', e => {
         const gesture = drawing.touch;
         if (!gesture) return;
-        e.preventDefault();
+        if (gesture.draw) e.preventDefault();
         const touches = onPicture(e);
         if (touches.length < 2) return;
         const point = midpoint(touches);
@@ -7703,9 +7704,9 @@ function initDrawInput() {
             const pinched = Math.abs(fingerDistance(touches) - gesture.spread);
             if (moved < DRAW_START_DISTANCE && pinched < DRAW_START_DISTANCE) return;
             gesture.tap = false;
-            startStroke(gesture.from);
+            if (gesture.draw) startStroke(gesture.from);
         }
-        extendStroke(point);
+        extendStroke(point); // does nothing without a stroke
     }, { capture: true, passive: false });
 
     const endTouch = e => {
@@ -7736,14 +7737,14 @@ function twoFingerTap(time) {
     togglePanelVisibility();
 }
 
-// The panel header: a tap or click opens and closes the menu; with two fingers, or
-// Shift+click, it opens the brush color picker.
+// The panel header: a tap or click opens and closes the menu. With the Draw layer on, a tap
+// with two fingers or Shift+click opens the brush color picker instead.
 function initPanelHeader() {
     const header = document.querySelector('.panel-header');
     let gesture = null;
     // not targetTouches: that only counts the fingers on the same child element
     const onHeader = e => Array.from(e.touches).filter(t => header.contains(t.target)).length;
-    header.addEventListener('click', e => e.shiftKey ? openDrawColorPicker() : safeTogglePanel());
+    header.addEventListener('click', e => e.shiftKey && cameraLayerOn('draw') ? openDrawColorPicker() : safeTogglePanel());
     header.addEventListener('touchstart', e => {
         if (!gesture) gesture = { x: e.touches[0].clientX, y: e.touches[0].clientY, fingers: 0, moved: false };
         gesture.fingers = Math.max(gesture.fingers, onHeader(e));
@@ -7758,7 +7759,7 @@ function initPanelHeader() {
         const { fingers, moved } = gesture;
         gesture = null;
         if (moved) return; // a pull down, see initializeMobilePanelGestures
-        if (fingers > 1) openDrawColorPicker();
+        if (fingers > 1 && cameraLayerOn('draw')) openDrawColorPicker();
         else safeTogglePanel();
     }, { passive: false });
     header.addEventListener('touchcancel', () => { gesture = null; });
