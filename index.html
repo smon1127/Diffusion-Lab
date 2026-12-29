@@ -3269,11 +3269,13 @@
             }
 
             /* The brush color picker opened from the panel header */
+            /* Centred with margins, not a transform: Coloris reads the pointer against
+               offsetLeft / offsetTop, which a transform doesn't move */
             .clr-picker.draw-centred {
                 position: fixed !important;
-                left: 50% !important;
-                top: 50% !important;
-                transform: translate(-50%, -50%);
+                inset: 0 !important;
+                margin: auto !important;
+                height: fit-content;
                 z-index: 10002 !important;
             }
 
