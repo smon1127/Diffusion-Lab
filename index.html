@@ -98,7 +98,6 @@
                 z-index: 1000;
                 overflow: hidden;
                 overflow-x: hidden; /* Prevent horizontal scrolling */
-                transition: var(--transition);
             }
 
             .control-panel.collapsed {
@@ -3560,6 +3559,16 @@
 
         <!-- Modern Control Panel -->
         <div class="control-panel" id="controlPanel">
+            <script>
+                // Show the panel as it was left, before it is first painted (script.js loads later)
+                try {
+                    const saved = JSON.parse(localStorage.getItem('fluidSim_config')) || {};
+                    const panel = document.getElementById('controlPanel');
+                    const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+                    panel.classList.toggle('collapsed', saved.PANEL_COLLAPSED ?? touch);
+                    if (saved.PANEL_HIDDEN) panel.style.display = 'none';
+                } catch (error) { /* storage blocked: the defaults apply */ }
+            </script>
             <div class="panel-header" onclick="safeTogglePanel()" ontouchstart="safeTogglePanel(); event.preventDefault();">
                 <span>AI Controls</span>
                 <span class="toggle-icon">▼</span>
