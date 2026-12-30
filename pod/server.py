@@ -187,6 +187,8 @@ class Engine:
         self.output = None         # newest np.ndarray (H, W, 3) RGB uint8
         self.new_input = threading.Event()
         self.pending_params = None
+        self.frames = {"in": 0, "ai": 0, "out": 0}  # running totals, see measure_fps
+        self.fps = dict.fromkeys(self.frames, 0.0)
         self.width = self.height = 512
         self.engine_dirs = ""      # engine_dir with {gpu} filled in, {size} still open
         self.gpu = ""
@@ -308,6 +310,7 @@ class Engine:
         log.info("pipeline resized to %d in %.0fs", size, time.monotonic() - t0)
 
     def submit(self, rgb: np.ndarray):
+        self.frames["in"] += 1
         with self.lock:
             self.input = rgb
         self.new_input.set()
@@ -338,6 +341,7 @@ class Engine:
                 out = (np.clip(out, 0, 1) * 255).astype(np.uint8)
             with self.lock:
                 self.output = out
+            self.frames["ai"] += 1
 
     def latest_output(self):
         with self.lock:
@@ -452,6 +456,7 @@ class OutputTrack(VideoStreamTrack):
         wait = self.started + self.pts * self.frame_time - time.monotonic()
         if wait > 0:
             await asyncio.sleep(wait)
+        engine.frames["out"] += 1
         image = engine.latest_output()
         if image is None:
             image = np.zeros((engine.height, engine.width, 3), dtype=np.uint8)
@@ -587,7 +592,29 @@ async def params_post(request: web.Request):
 
 async def health(_request: web.Request):
     # size: what the pipeline is loaded at, so the page can use a running GPU as it is
-    return web.json_response({"ready": state["ready"], "stage": state["stage"], "size": engine.width})
+    return web.json_response({"ready": state["ready"], "stage": state["stage"], "size": engine.width,
+                              "fps": engine.fps})
+
+
+FPS_WINDOW_SECONDS = 5
+
+
+async def measure_fps(_app):
+    """Frame rates over the last window, for /health (the page's debug view) and, while
+    someone is connected, the log."""
+    async def loop():
+        before, at = dict(engine.frames), time.monotonic()
+        while True:
+            await asyncio.sleep(FPS_WINDOW_SECONDS)
+            now, frames = time.monotonic(), dict(engine.frames)
+            engine.fps = {key: round((frames[key] - before[key]) / (now - at), 1) for key in frames}
+            before, at = frames, now
+            if sessions:
+                log.info("fps: in %(in)s, AI %(ai)s, out %(out)s", engine.fps)
+
+    task = asyncio.ensure_future(loop())
+    yield
+    task.cancel()
 
 
 # --- self-stop ----------------------------------------------------------------------
@@ -736,6 +763,7 @@ def main():
     app.router.add_post("/params", params_post)
     app.router.add_post("/resize", resize_post)
     app.cleanup_ctx.append(watchdog)
+    app.cleanup_ctx.append(measure_fps)
     app.on_shutdown.append(notify_stopped)
     web.run_app(app, host="0.0.0.0", port=PORT, access_log=None)
 

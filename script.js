@@ -2302,6 +2302,49 @@ function updateMobileDebugInfo(info) {
     `;
 }
 
+// Debug view: the stream's frame rates and route, from the browser's WebRTC counters and the
+// pod's /health. "in" = frames that reached the GPU, "AI" = new images, "out" = frames sent back.
+const FPS_SAMPLE_MS = 2000;
+const fpsSample = { pc: null, at: 0, sent: 0, received: 0 };
+
+async function updateDebugFps() {
+    const element = document.getElementById('debugFps');
+    const pc = streamState.peerConnection;
+    if (!element) return;
+    if (!config.DEBUG_MODE || !pc) {
+        element.textContent = '';
+        return;
+    }
+    const [stats, health] = await Promise.all([
+        pc.getStats(),
+        fetch(streamState.podUrl + '/health', { cache: 'no-store' }).then(r => r.json()).catch(() => null)
+    ]);
+    let sent = 0, received = 0, pair = null;
+    stats.forEach(report => {
+        if (report.type === 'outbound-rtp' && report.kind === 'video') sent += report.framesSent || 0;
+        if (report.type === 'inbound-rtp' && report.kind === 'video') received += report.framesDecoded || 0;
+        if (report.type === 'transport' && report.selectedCandidatePairId) pair = stats.get(report.selectedCandidatePairId);
+        if (report.type === 'candidate-pair' && report.selected) pair = report; // Firefox
+    });
+
+    const now = performance.now();
+    const seconds = (now - fpsSample.at) / 1000;
+    const rate = (count, before) => fpsSample.pc === pc ? ((count - before) / seconds).toFixed(1) : '…';
+    const local = pair && stats.get(pair.localCandidateId);
+    const route = local ? [local.candidateType, local.relayProtocol].filter(Boolean).join('/') : '?';
+    const rtt = pair?.currentRoundTripTime;
+    const gpu = health?.fps;
+
+    element.textContent = [
+        `Browser fps: sent ${rate(sent, fpsSample.sent)} · received ${rate(received, fpsSample.received)}`,
+        gpu ? `GPU fps: in ${gpu.in} · AI ${gpu.ai} · out ${gpu.out}` : 'GPU fps: n/a',
+        `Route: ${route}${rtt === undefined ? '' : ` · ${Math.round(rtt * 1000)} ms`}`
+    ].join('\n');
+    Object.assign(fpsSample, { pc, at: now, sent, received });
+}
+
+setInterval(() => updateDebugFps().catch(error => console.warn('FPS stats failed:', error)), FPS_SAMPLE_MS);
+
 function getOSCStatusForDebug() {
     if (oscConnectionStatus === 'connected' && oscServerIP) {
         return {
