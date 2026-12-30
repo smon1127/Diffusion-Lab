@@ -1535,7 +1535,7 @@
                 max-width: 80%;
             }
 
-            /* Closing the tab (or switching away on a phone) cancels the start */
+            /* Keep the tab open, or "switch away and set a timer" once the GPU is booting */
             .stream-loader-keep-open {
                 display: inline-block;
                 margin-bottom: 4px;
@@ -3652,7 +3652,7 @@
                     <div class="stream-loader-ring"><div class="stream-loader-core"></div></div>
                     <div class="stream-loader-title" id="streamLoaderTitle">Connecting</div>
                     <div class="stream-loader-detail" id="streamLoaderDetail"></div>
-                    <div class="stream-loader-hint" id="streamLoaderHint"><strong class="stream-loader-keep-open">Keep this tab open while the AI starts.</strong><br>A GPU starts just for you: usually 2–4 minutes.<br>Open this page in your browser, not an in-app browser.</div>
+                    <div class="stream-loader-hint" id="streamLoaderHint"><strong class="stream-loader-keep-open" id="streamLoaderAdvice">Keep this tab open while the AI starts.</strong><br>A GPU starts just for you: usually 2–4 minutes.<br>Open this page in your browser, not an in-app browser.</div>
                     <div class="stream-loader-error">
                         <div class="stream-loader-hint">Try reloading the page. If it keeps failing, turn off your VPN or connect to your phone's hotspot.</div>
                         <button type="button" class="stream-loader-reload" onclick="location.reload()">Reload</button>

@@ -6176,14 +6176,18 @@ function renderUpscaledFrame() {
 const streamWarmup = { startedAt: 0 };
 const STREAM_ERROR_TITLE = "The AI couldn't start";
 const START_CANCELLED = 'Start cancelled';
+const KEEP_TAB_OPEN = 'Keep this tab open while the AI starts.';
+// api/runpod.php drops a session that hasn't polled for 90 s (a phone suspends a background tab)
+const SESSION_LAPSE_MS = 80 * 1000;
 
-function setStreamLoader(state, title = '', detail = '') {
+function setStreamLoader(state, title = '', detail = '', advice = KEEP_TAB_OPEN) {
     aiLoading = state === 'loading';
     const loader = document.getElementById('streamOverlayLoading');
     if (!loader) return;
     loader.classList.toggle('error', state === 'error');
     loader.style.display = state === 'hidden' ? 'none' : '';
     document.getElementById('streamLoaderTitle').textContent = title;
+    document.getElementById('streamLoaderAdvice').textContent = advice;
     // Errors show a friendly title and hint; the raw message goes into "Technical details"
     const isError = state === 'error';
     document.getElementById('streamLoaderDetail').textContent = isError ? '' : detail;
@@ -6233,9 +6237,33 @@ async function waitForPod() {
     addStreamEventToDebug({ type: 'pod_starting' });
 
     const titles = { starting: 'Starting a GPU', loading: 'Loading the AI' };
+    let lastPoll = Date.now();
+    let failedPolls = 0;
     while (streamState.session === session) {
-        const status = await runpodApi('status', session);
+        let status;
+        try {
+            status = await runpodApi('status', session);
+            failedPolls = 0;
+        } catch (error) {
+            // A suspended tab's request can fail on return
+            if (++failedPolls >= 3) throw error;
+            await sleep(POD_STATUS_POLL_MS);
+            continue;
+        }
         if (streamState.session !== session) break;
+        // We were away so long that the server dropped us: join again. The GPU went on booting,
+        // or stopped after its idle time and resumes now.
+        const lapsed = status.state === 'stopped' && Date.now() - lastPoll > SESSION_LAPSE_MS;
+        lastPoll = Date.now();
+        if (lapsed) {
+            await runpodApi('start', session);
+            if (streamState.session !== session) {
+                releasePodSession(session, streamState.cancelled); // stopped while rejoining
+                break;
+            }
+            streamWarmup.startedAt = Date.now();
+            continue;
+        }
         adoptPodSize(status.size); // the loader shows the GPU's size, and a running GPU isn't switched
         if (status.state === 'queued') {
             // Another visitor has the GPU; we're connected automatically when it frees up
@@ -6256,7 +6284,10 @@ async function waitForPod() {
         if (status.state === 'stopped') throw new Error('The GPU stopped before it was ready');
         const startLimit = isEngineBuild(status.stage) ? POD_ENGINE_BUILD_TIMEOUT_MS : POD_START_TIMEOUT_MS;
         if (Date.now() - streamWarmup.startedAt > startLimit) throw new Error('The GPU took too long to start');
-        setStreamLoader('loading', titles[status.state] || 'Starting a GPU', getStreamLoaderDetail(status.stage));
+        // The GPU boots without us now, then waits 5 min for us (IDLE_MINUTES)
+        const minutes = isEngineBuild(status.stage) ? 15 : 3;
+        setStreamLoader('loading', titles[status.state] || 'Starting a GPU', getStreamLoaderDetail(status.stage),
+            `You can switch away now: set a ${minutes}-minute timer, then come back.`);
         await sleep(POD_STATUS_POLL_MS);
     }
     throw new Error(START_CANCELLED);
