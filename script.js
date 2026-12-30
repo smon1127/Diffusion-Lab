@@ -239,6 +239,7 @@ const layerOutput = { canvas: null, ctx: null, pacing: { last: 0 }, direct: fals
 // The Draw layer (see drawDrawLayer and initDrawInput)
 const DRAW_START_DISTANCE = 8; // px two fingers move before it's a line rather than a tap
 const BRUSH_HOLD_MS = 300;     // two fingers held still this long: pinch sets the brush size
+const PICKER_HOLD_MS = 1000;   // two fingers, or Shift+click, held this long: the brush color picker
 const BRUSH_PREVIEW_MS = 700;  // the brush stays this long after the last desktop resize input
 const drawing = { paint: null, line: null, strokes: [], stroke: null, mouse: false, touch: null };
 let aiLoading = false; // the AI loader shows (connecting, warming up); the camera layer is hidden meanwhile
@@ -7530,6 +7531,7 @@ function initLayerOutput() {
     repaintDrawing();
     window.addEventListener('resize', repaintDrawing);
     initDrawInput();
+    initPickerHold();
     initBrushWheel();
     layerOutput.canvas = document.getElementById('cameraCanvas');
     layerOutput.ctx = layerOutput.canvas.getContext('2d');
@@ -7870,17 +7872,67 @@ function twoFingerTap(time) {
     togglePanelVisibility();
 }
 
-// The panel header: a tap or click opens and closes the menu. With the Draw layer on, a tap
-// with two fingers or Shift+click opens the brush color picker instead.
+// With the Draw layer on, holding two fingers or Shift+click still, anywhere, opens the brush
+// color picker. Moving (drawing, or pinching the brush size) calls it off.
+function initPickerHold() {
+    let timer = null;
+    let from = null; // where the fingers or the mouse were when the hold began
+    const cancel = () => {
+        clearTimeout(timer);
+        from = null;
+    };
+    const start = points => {
+        cancel();
+        if (!cameraLayerOn('draw')) return;
+        from = points;
+        timer = setTimeout(() => {
+            from = null;
+            // what was begun for drawing or resizing is dropped
+            if (drawing.touch) {
+                clearTimeout(drawing.touch.hold);
+                drawing.touch.tap = false;
+                endBrushScale(drawing.touch);
+            }
+            drawing.mouse = false;
+            if (drawing.stroke) drawing.stroke = null;
+            openDrawColorPicker();
+        }, PICKER_HOLD_MS);
+    };
+    const points = list => Array.from(list, ({ clientX: x, clientY: y }) => ({ x, y }));
+    const movedAway = now => from && now.some((p, i) => from[i] && Math.hypot(p.x - from[i].x, p.y - from[i].y) > DRAW_START_DISTANCE);
+
+    window.addEventListener('touchstart', e => {
+        if (e.touches.length === 2) start(points(e.touches));
+        else cancel();
+    }, { capture: true, passive: true });
+    window.addEventListener('touchmove', e => {
+        if (movedAway(points(e.touches))) cancel();
+    }, { capture: true, passive: true });
+    window.addEventListener('touchend', cancel, true);
+    window.addEventListener('touchcancel', cancel, true);
+
+    window.addEventListener('pointerdown', e => {
+        if (e.pointerType === 'mouse' && e.button === 0 && e.shiftKey) start(points([e]));
+    }, true);
+    window.addEventListener('pointermove', e => {
+        if (e.pointerType === 'mouse' && movedAway(points([e]))) cancel();
+    }, true);
+    const mouseUp = e => { if (e.pointerType === 'mouse') cancel(); };
+    window.addEventListener('pointerup', mouseUp, true);
+    window.addEventListener('pointercancel', mouseUp, true);
+    window.addEventListener('blur', cancel);
+}
+
+// The panel header: a tap or click opens and closes the menu. On release, so that a
+// two-finger hold starting on it doesn't.
 function initPanelHeader() {
     const header = document.querySelector('.panel-header');
     let gesture = null;
     // not targetTouches: that only counts the fingers on the same child element
     const onHeader = e => Array.from(e.touches).filter(t => header.contains(t.target)).length;
-    header.addEventListener('click', e => e.shiftKey && cameraLayerOn('draw') ? openDrawColorPicker() : safeTogglePanel());
+    header.addEventListener('click', () => safeTogglePanel());
     header.addEventListener('touchstart', e => {
-        if (!gesture) gesture = { x: e.touches[0].clientX, y: e.touches[0].clientY, fingers: 0, moved: false };
-        gesture.fingers = Math.max(gesture.fingers, onHeader(e));
+        if (!gesture) gesture = { x: e.touches[0].clientX, y: e.touches[0].clientY, moved: false };
     }, { passive: true });
     header.addEventListener('touchmove', e => {
         const touch = e.touches[0];
@@ -7889,11 +7941,10 @@ function initPanelHeader() {
     header.addEventListener('touchend', e => {
         e.preventDefault(); // no click as well
         if (!gesture || onHeader(e)) return;
-        const { fingers, moved } = gesture;
+        const { moved } = gesture;
         gesture = null;
-        if (moved) return; // a pull down, see initializeMobilePanelGestures
-        if (fingers > 1 && cameraLayerOn('draw')) openDrawColorPicker();
-        else safeTogglePanel();
+        // moved: a pull down, see initializeMobilePanelGestures. Backdrop: the hold opened the picker
+        if (!moved && !document.querySelector('.draw-picker-backdrop')) safeTogglePanel();
     }, { passive: false });
     header.addEventListener('touchcancel', () => { gesture = null; });
 }
@@ -7903,7 +7954,7 @@ function initPanelHeader() {
 function openDrawColorPicker() {
     const input = document.getElementById('drawColorPicker');
     const picker = document.getElementById('clr-picker');
-    if (!input || !picker) return;
+    if (!input || !picker || document.querySelector('.draw-picker-backdrop')) return;
     const backdrop = document.createElement('div');
     backdrop.className = 'draw-picker-backdrop';
     backdrop.addEventListener('click', () => {
