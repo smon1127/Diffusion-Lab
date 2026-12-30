@@ -2302,6 +2302,74 @@ function updateMobileDebugInfo(info) {
     `;
 }
 
+// Stream statistics, from the browser's WebRTC counters and the pod's /health ("in" = frames
+// that reached the GPU, "AI" = new images, "out" = frames sent back). The debug view shows
+// them; a relayed connection that stays very slow gets a hint to turn off Private Relay / VPN.
+const FPS_SAMPLE_MS = 2000;
+const SLOW_FPS = 5;                  // the pod sends a steady 30 fps back
+const SLOW_SAMPLES_BEFORE_HINT = 5;  // 10 s, so a hiccup or the start doesn't count
+const fpsSample = { pc: null, at: 0, sent: 0, received: 0, slow: 0, hintDismissed: false };
+
+async function updateStreamStats() {
+    const element = document.getElementById('debugFps');
+    const pc = streamState.peerConnection;
+    // A background tab decodes no video, so its rates say nothing about the network
+    if (!pc || document.hidden) {
+        Object.assign(fpsSample, { pc: null, slow: 0 });
+        if (element) element.textContent = '';
+        showSlowRelayHint(false);
+        return;
+    }
+    const stats = await pc.getStats();
+    let sent = 0, received = 0, pair = null;
+    stats.forEach(report => {
+        if (report.type === 'outbound-rtp' && report.kind === 'video') sent += report.framesSent || 0;
+        if (report.type === 'inbound-rtp' && report.kind === 'video') received += report.framesDecoded || 0;
+        if (report.type === 'transport' && report.selectedCandidatePairId) pair = stats.get(report.selectedCandidatePairId);
+        if (report.type === 'candidate-pair' && report.selected) pair = report; // Firefox
+    });
+    const local = pair && stats.get(pair.localCandidateId);
+    const relayed = local?.candidateType === 'relay';
+    const gpu = relayed || config.DEBUG_MODE
+        ? (await fetch(streamState.podUrl + '/health', { cache: 'no-store' }).then(r => r.json()).catch(() => null))?.fps
+        : null;
+    if (pc !== streamState.peerConnection) return; // stopped or reconnected meanwhile
+
+    const now = performance.now();
+    const seconds = (now - fpsSample.at) / 1000;
+    const known = fpsSample.pc === pc;
+    const sentFps = (sent - fpsSample.sent) / seconds;
+    const receivedFps = (received - fpsSample.received) / seconds;
+    Object.assign(fpsSample, { pc, at: now, sent, received });
+
+    // Frames lost on the way down, or on the way up
+    const slow = known && relayed && (receivedFps < SLOW_FPS || (!!gpu && sentFps >= SLOW_FPS && gpu.in < sentFps / 4));
+    fpsSample.slow = slow ? fpsSample.slow + 1 : 0;
+    showSlowRelayHint(fpsSample.slow >= SLOW_SAMPLES_BEFORE_HINT);
+
+    if (!element) return;
+    const rate = (value) => known ? value.toFixed(1) : '…';
+    const route = local ? [local.candidateType, local.relayProtocol].filter(Boolean).join('/') : '?';
+    const rtt = pair?.currentRoundTripTime;
+    element.textContent = !config.DEBUG_MODE ? '' : [
+        `Browser fps: sent ${rate(sentFps)} · received ${rate(receivedFps)}`,
+        gpu ? `GPU fps: in ${gpu.in} · AI ${gpu.ai} · out ${gpu.out}` : 'GPU fps: n/a',
+        `Route: ${route}${rtt === undefined ? '' : ` · ${Math.round(rtt * 1000)} ms`}`
+    ].join('\n');
+}
+
+function showSlowRelayHint(visible) {
+    const hint = document.getElementById('slowRelayHint');
+    if (hint) hint.hidden = !visible || fpsSample.hintDismissed;
+}
+
+function dismissSlowRelayHint() {
+    fpsSample.hintDismissed = true;
+    showSlowRelayHint(false);
+}
+
+setInterval(() => updateStreamStats().catch(error => console.warn('Stream stats failed:', error)), FPS_SAMPLE_MS);
+
 function getOSCStatusForDebug() {
     if (oscConnectionStatus === 'connected' && oscServerIP) {
         return {
