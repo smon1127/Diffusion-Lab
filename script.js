@@ -5231,9 +5231,9 @@ window.addEventListener('keydown', e => {
     // Require Ctrl modifier for shortcuts to avoid conflicts with text input
     // Use only Ctrl key to avoid interfering with Mac Cmd shortcuts
     // Undo the last stroke (Ctrl or Cmd, as usual for undo)
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && (draw3dTool() || cameraLayerOn('draw'))) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && (draw3dDrawing() || cameraLayerOn('draw'))) {
         e.preventDefault();
-        if (draw3dTool()) draw3d.undo();
+        if (draw3dDrawing()) draw3d.undo();
         else undoStroke();
         return;
     }
@@ -7893,7 +7893,7 @@ function initDrawInput() {
             return;
         }
         if (touches.length !== 2) return;
-        const draw = cameraLayerOn('draw');
+        const draw = cameraLayerOn('draw') && !draw3dDrawing();
         drawing.touch = { from: midpoint(touches), spread: fingerDistance(touches), time: e.timeStamp, tap: true, draw };
         if (!draw) return;
         e.preventDefault();
@@ -7943,51 +7943,91 @@ function initDrawInput() {
     window.addEventListener('touchcancel', endTouch, true);
 }
 
-// Draw 3D: with its layer on and a tool other than Stir chosen, one finger or a plain mouse
-// drag on the picture goes to it instead of the fluid. Shift+drag and two fingers stay with
-// the Draw layer. Capture phase, and propagation stops here, so the fluid never sees it.
-function draw3dTool() {
-    return cameraLayerOn('draw3d') && draw3d.tool !== 'stir' ? draw3d.tool : null;
+// Draw 3D. With its layer on and Draw pressed, one finger or a plain mouse drag draws; with
+// Draw off it goes to the fluid. Two fingers turn the shape (desktop: right-drag or a
+// trackpad scroll); they stay with the Draw layer while that is on and Draw 3D isn't drawing.
+// Capture phase, and propagation stops here, so the fluid never sees these.
+const draw3dDrawing = () => cameraLayerOn('draw3d') && draw3d.drawing;
+const draw3dTurns = () => cameraLayerOn('draw3d') && (draw3d.drawing || !cameraLayerOn('draw'));
+
+function toggleDraw3d(name) {
+    if (name === 'draw') draw3d.setDrawing(!draw3d.drawing);
+    else draw3d.setSpin(!draw3d.spin);
+    document.querySelector('[data-draw3d="draw"]').setAttribute('aria-pressed', draw3d.drawing);
+    document.querySelector('[data-draw3d="spin"]').setAttribute('aria-pressed', draw3d.spin);
 }
 
 function initDraw3dInput() {
-    let pointer = null; // the pointerId of the gesture in progress
+    let pointer = null; // the pointerId of the drag in progress
+    let turning = null; // where it last was, for a right-drag
+    let twoFingers = null; // the point between them, while turning
     const claim = e => {
         e.preventDefault();
         e.stopPropagation();
     };
+    const at = e => ({ x: e.clientX, y: e.clientY });
     window.addEventListener('pointerdown', e => {
-        if (!draw3dTool() || !isDrawTarget(e.target)) return;
-        if (!e.isPrimary) { // a second finger: not a 3D stroke after all
+        if (!cameraLayerOn('draw3d') || !isDrawTarget(e.target)) return;
+        if (!e.isPrimary) { // a second finger: not a stroke after all
             draw3d.cancel();
             pointer = null;
             return;
         }
-        if (e.button !== 0 || e.shiftKey) return;
+        const right = e.pointerType === 'mouse' && e.button === 2;
+        if (!right && (e.button !== 0 || e.shiftKey || !draw3d.drawing)) return;
         claim(e); // no mousedown, so no splat
         pointer = e.pointerId;
-        draw3d.start({ x: e.clientX, y: e.clientY });
+        turning = right ? at(e) : null;
+        if (!right) draw3d.start(at(e));
     }, true);
     window.addEventListener('pointermove', e => {
         if (e.pointerId !== pointer) return;
         claim(e);
-        draw3d.move({ x: e.clientX, y: e.clientY });
+        if (!turning) {
+            draw3d.move(at(e));
+            return;
+        }
+        draw3d.turn(e.clientX - turning.x, e.clientY - turning.y);
+        turning = at(e);
     }, true);
     const finish = keep => e => {
         if (pointer === null || (e.pointerId !== undefined && e.pointerId !== pointer)) return;
         pointer = null;
-        if (keep) draw3d.end();
-        else draw3d.cancel();
+        if (turning) turning = null;
+        else if (!keep) draw3d.cancel();
+        else if (!draw3d.end()) showCameraNotice('The 3D shape is full. Undo or clear it to draw more.');
     };
     window.addEventListener('pointerup', finish(true), true);
     window.addEventListener('pointercancel', finish(false), true);
     window.addEventListener('blur', finish(false));
-    // The fluid reads touch events, so a single finger is held back from it here
-    const claimTouch = e => {
-        if (draw3dTool() && e.touches.length === 1 && isDrawTarget(e.target)) claim(e);
+    window.addEventListener('contextmenu', e => {
+        if (cameraLayerOn('draw3d') && isDrawTarget(e.target)) e.preventDefault();
+    }, true);
+    // A trackpad's two-finger scroll turns it; with Shift or a pinch it sizes the brush
+    window.addEventListener('wheel', e => {
+        if (e.ctrlKey || e.shiftKey || !cameraLayerOn('draw3d') || !isDrawTarget(e.target)) return;
+        claim(e);
+        draw3d.turn(-e.deltaX / 2, -e.deltaY / 2);
+    }, { capture: true, passive: false });
+
+    // The fluid reads touch events, so they are held back from it here
+    const touch = e => {
+        const fingers = Array.from(e.touches).filter(t => isDrawTarget(t.target));
+        if (fingers.length === 1 && draw3dDrawing()) claim(e);
+        if (fingers.length !== 2 || !draw3dTurns()) {
+            twoFingers = null;
+            return;
+        }
+        claim(e);
+        const middle = { x: (fingers[0].clientX + fingers[1].clientX) / 2, y: (fingers[0].clientY + fingers[1].clientY) / 2 };
+        if (e.type === 'touchstart') pointers.forEach(updatePointerUpData); // the first finger stops stirring
+        else if (twoFingers) draw3d.turn(middle.x - twoFingers.x, middle.y - twoFingers.y);
+        twoFingers = middle;
     };
-    window.addEventListener('touchstart', claimTouch, { capture: true, passive: false });
-    window.addEventListener('touchmove', claimTouch, { capture: true, passive: false });
+    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+        window.addEventListener(type, type.endsWith('move') || type.endsWith('start') ? touch : () => { twoFingers = null; },
+            { capture: true, passive: false });
+    }
 }
 
 // The debug view's frame rates: the page's (animation frames), the composited picture's and
@@ -8100,7 +8140,7 @@ function twoFingerTap(time) {
     lastTwoFingerTap = second ? -Infinity : time;
     if (navigator.vibrate) navigator.vibrate(second ? [100, 50, 100] : 50);
     if (!second) return;
-    if (draw3dTool()) {
+    if (draw3dDrawing()) {
         draw3d.undo();
         return;
     }
@@ -8123,7 +8163,7 @@ function initPickerHold() {
     };
     const start = points => {
         cancel();
-        if (!cameraLayerOn('draw')) return;
+        if (!cameraLayerOn('draw') || (points.length === 2 && draw3dDrawing())) return;
         from = points;
         timer = setTimeout(() => {
             from = null;

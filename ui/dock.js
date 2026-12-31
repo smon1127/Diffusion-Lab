@@ -10,18 +10,6 @@ if (nextUi) (() => {
     const fluid = byId('fluidControlsContent');
     const settings = section('settingsContent');
 
-    // Animation and physics go to Settings: everything from the Animation title on
-    const motion = document.createElement('div');
-    for (let next = fluid.querySelector(':scope > .group-title'); next;) {
-        const after = next.nextElementSibling;
-        motion.appendChild(next);
-        next = after;
-    }
-    // Like the rest of the fluid's controls, they hide while its layer is off
-    const followFluid = () => { motion.style.display = fluid.style.display; };
-    new MutationObserver(followFluid).observe(fluid, { attributes: true, attributeFilter: ['style'] });
-    followFluid();
-
     // Reset, reload and about sit right above the old Settings section
     const actions = [];
     for (let el = settings.previousElementSibling; el?.classList.contains('control-item'); el = el.previousElementSibling) {
@@ -34,7 +22,7 @@ if (nextUi) (() => {
         prompt: [item('promptInput'), section('promptPresetGrid'), section('negativePromptContent'), group('styleTransferToggle')],
         start: [item('streamControlsRow'), byId('streamOpacityContainer'), group('resolutionSelect'),
             group('controlnetPoseFill'), group('denoiseXFill'), document.querySelector('.controlnet-preset-buttons').closest('.control-group')],
-        settings: [motion, settings, ...actions]
+        settings: [settings, ...actions]
     };
     const buttons = [
         ['layers', 'fa-layer-group', 'Layers'],
@@ -74,27 +62,9 @@ if (nextUi) (() => {
     document.body.appendChild(dock);
     mark();
 
-    // Draw 3D's tools: a row of their own above the dock while its layer is on
-    const select = byId('draw3dTool');
-    const tools = document.createElement('div');
-    tools.className = 'next-tools';
-    tools.setAttribute('role', 'toolbar');
-    tools.setAttribute('aria-label', 'Draw 3D tool');
-    const markTool = () => tools.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tool === draw3d.tool));
-    for (const { value, text } of select.options) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.dataset.tool = value;
-        button.textContent = text;
-        button.addEventListener('click', () => {
-            draw3d.setTool(value);
-            select.value = value;
-            markTool();
-        });
-        tools.appendChild(button);
-    }
+    // Draw 3D's buttons move from its layer row to a row above the dock while it is on
+    const tools = document.querySelector('.draw3d-tools');
     document.body.appendChild(tools);
-    markTool();
     const followLayer = () => document.documentElement.classList.toggle('next-has-tools', cameraLayerOn('draw3d'));
     document.addEventListener('layerschange', followLayer);
     followLayer();

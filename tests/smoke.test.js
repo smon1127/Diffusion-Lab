@@ -98,22 +98,48 @@ test('Draw: a stroke and undo', async () => {
     await layerBox('draw').uncheck();
 });
 
-test('Draw 3D: a shape, a new piece and undo', async () => {
+test('Draw 3D: strokes, joining, undo and turning', async () => {
     await layerBox('draw3d').check();
     assert.ok(await painted() > 0, 'the starter shape shows');
     await page.locator('#cameraLayersList [data-layer="draw3d"] .camera-layer-clear').click();
     assert.equal(await painted(), 0);
-    await page.locator('#draw3dTool').selectOption('sketch');
     await page.evaluate(() => togglePanelVisibility());
     await drag([300, 300], [500, 350]);
     const shape = await painted();
     assert.ok(shape > 0);
-    await page.evaluate(() => draw3d.setTool('add'));
-    await drag([800, 200], [900, 300]);
+    // more lines than there are pieces: from one angle they join
+    for (let i = 0; i < 10; i++) await drag([700 + i * 12, 150], [700 + i * 12, 300]);
+    assert.equal(await page.evaluate(() => draw3d.strokes), 11);
     assert.ok(await painted() > shape);
-    await page.keyboard.press('Control+z');
-    assert.equal(await painted(), shape);
-    await page.evaluate(() => togglePanelVisibility());
+    for (let i = 0; i < 10; i++) await page.keyboard.press('Control+z');
+    assert.equal(await page.evaluate(() => draw3d.strokes), 1);
+    // eight pieces render slowly without a GPU: wait for the picture to catch up
+    let left = await painted();
+    for (let tries = 0; left !== shape && tries < 20; tries++) left = await painted();
+    assert.equal(left, shape);
+    // a right-drag turns without drawing
+    const before = await page.evaluate(() => draw3d.rotation);
+    await page.mouse.move(600, 300);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(700, 300, { steps: 4 });
+    await page.mouse.up({ button: 'right' });
+    assert.notDeepEqual(await page.evaluate(() => draw3d.rotation), before);
+    assert.equal(await page.evaluate(() => draw3d.strokes), 1);
+    // spinning waits while drawing, and resumes a second later
+    await page.evaluate(() => toggleDraw3d('spin'));
+    const angle = () => page.evaluate(() => draw3d.rotation[0]);
+    await page.mouse.move(300, 500);
+    await page.mouse.down();
+    const held = await angle();
+    await page.waitForTimeout(1500);
+    assert.equal(await angle(), held, 'still while drawing');
+    await page.mouse.move(400, 500, { steps: 3 });
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    assert.equal(await angle(), held, 'still just after');
+    await page.waitForTimeout(1500);
+    assert.notEqual(await angle(), held, 'spins again');
+    await page.evaluate(() => { toggleDraw3d('spin'); togglePanelVisibility(); });
 });
 
 test('TouchOSC switches and clears Telegram', async () => {
@@ -188,20 +214,31 @@ test('new UI (?ui=next): dock, Layers sheet and a tap that only closes it', asyn
     assert.deepEqual(errors, []);
 });
 
-test('new UI: the Draw 3D tools are a row above the dock', async () => {
+test('new UI: Draw and Spin are a row above the dock, two fingers turn', async () => {
     await page.goto(url + '?ui=next');
     await settle();
-    const tools = page.locator('.next-tools');
+    const tools = page.locator('body > .draw3d-tools');
     assert.equal(await tools.isVisible(), false);
     await page.locator('[data-dock="layers"]').click();
     const box = page.locator('.next-sheet[data-sheet="layers"] [data-layer="draw3d"] input[type="checkbox"]');
     await box.check();
     assert.equal(await tools.isVisible(), true);
-    assert.equal(await page.locator('#draw3dTool').isVisible(), false);
+    assert.equal(await tools.locator('button').count(), 2);
     const sheet = await page.locator('.next-sheet[data-sheet="layers"]').boundingBox();
     assert.ok(sheet.y + sheet.height <= (await tools.boundingBox()).y, 'the sheet ends above the row');
-    await tools.locator('[data-tool="turn"]').click();
-    assert.equal(await page.evaluate(() => draw3d.tool), 'turn');
+    assert.equal(await page.locator('.next-sheet[data-sheet="layers"] #animationIntervalValue').count(), 1, 'animation is in Layers');
+    await page.locator('[data-dock="layers"]').click();
+    const touch = await page.context().newCDPSession(page);
+    const fingers = (type, x) => touch.send('Input.dispatchTouchEvent', {
+        type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 200, id: 1 }, { x: x + 80, y: 200, id: 2 }]
+    });
+    const before = await page.evaluate(() => draw3d.rotation[0]);
+    await fingers('touchStart', 100);
+    for (const x of [130, 160, 190]) await fingers('touchMove', x);
+    await fingers('touchEnd');
+    assert.ok(await page.evaluate(() => draw3d.rotation[0]) < before - 0.3, 'two fingers turn it');
+    assert.equal(await page.evaluate(() => draw3d.strokes), 0, 'and draw nothing');
+    await page.locator('[data-dock="layers"]').click();
     await box.uncheck();
     assert.equal(await tools.isVisible(), false);
     assert.deepEqual(errors, []);

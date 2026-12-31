@@ -50,20 +50,18 @@
     display: none;
 }
 
-/* Draw 3D's tool row, above the dock */
-.next-tools {
+/* Draw 3D's buttons, in a row above the dock */
+.ui-next body > .draw3d-tools {
     display: none;
 }
 
-.ui-next.next-has-tools .next-tools {
+.ui-next.next-has-tools body > .draw3d-tools {
     position: fixed;
     z-index: 1003;
     left: 8px;
     right: 8px;
     bottom: calc(80px + env(safe-area-inset-bottom, 0px));
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 4px;
     padding: 4px;
     border: 1px solid var(--border-color);
     border-radius: 14px;
@@ -72,25 +70,15 @@
     -webkit-backdrop-filter: blur(40px);
 }
 
-.ui-next .next-tools button {
-    min-height: 44px;
+.ui-next body > .draw3d-tools button {
+    height: 44px;
     border: none;
     border-radius: 10px;
+    font-size: 14px;
+}
+
+.ui-next body > .draw3d-tools button[aria-pressed="false"] {
     background: none;
-    color: var(--text-primary);
-    font-size: 13px;
-    cursor: pointer;
-    touch-action: manipulation;
-}
-
-.ui-next .next-tools button[aria-pressed="true"] {
-    background: var(--accent-color);
-    color: #fff;
-}
-
-/* the dropdown's job is done by the row */
-.ui-next .camera-layer-tool {
-    display: none;
 }
 
 .ui-next .next-sheet.open {
@@ -209,7 +197,7 @@
         bottom: 20px;
     }
 
-    .ui-next.next-has-tools .next-tools {
+    .ui-next.next-has-tools body > .draw3d-tools {
         left: 20px;
         right: auto;
         width: 360px;

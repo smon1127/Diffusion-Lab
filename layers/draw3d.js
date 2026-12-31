@@ -15,6 +15,8 @@ const draw3d = (() => {
     const VIEW = 0.75;          // screen uv at the edge of the longer side (camera: z 3.2, focal 2.4)
     const ANIMATION_MS = 100;   // the rainbow moves at 10 fps while nothing else changes
     const SPIN_SPEED = 0.5;     // radians per second
+    const SPIN_RESUME_MS = 1000; // spinning waits this long after the last touch
+    const SAME_PLANE = 0.02;    // strokes this close in depth, seen from the same angle, are one piece
 
     const VERTEX = `#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`;
@@ -91,12 +93,13 @@ void main(){
     let lastRender = 0;
     let renders = 0;
 
-    let tool = 'stir';          // stir (input goes to the fluid), sketch, turn, add, spin
+    let drawing = true;         // a drag draws (off: it goes to the fluid)
+    let spin = false;           // rotates by itself while left alone
+    let lastTouch = -Infinity;
     let mode = 0;               // 0 puffy, 1 extruded, 2 spun
     let rotation = [0.5, -0.25];
-    let strokes = [];           // the base shape: lines of mask points
-    let base = null;            // the base shape as a piece
-    let extra = [];             // pieces added onto it
+    let pieces = [];            // {lines, field, matrix, depth, axis}; lines are mask points
+    let history = [];           // the piece each stroke went into, for undo
     let example = true;         // still showing the starter heart
     let pending = null;         // stroke in progress, in window pixels
 
@@ -181,29 +184,28 @@ void main(){
         return [c, 0, -s, s * S, C, c * S, s * C, -S, c * C];
     };
 
-    const pieces = () => (base ? [base, ...extra] : extra);
-
     function upload() {
         dirty = true;
         if (!gl) return;
-        const all = pieces();
-        gl.uniform1i(uniforms.count, all.length);
-        if (!all.length) return;
-        all.forEach((p, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, FIELD, FIELD, 1, gl.RED, gl.FLOAT, p.field));
-        gl.uniformMatrix3fv(uniforms.M, false, all.flatMap(p => p.matrix));
-        gl.uniform2fv(uniforms.info, all.flatMap(p => [p.depth, p.axis]));
+        gl.uniform1i(uniforms.count, pieces.length);
+        if (!pieces.length) return;
+        pieces.forEach((p, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, FIELD, FIELD, 1, gl.RED, gl.FLOAT, p.field));
+        gl.uniformMatrix3fv(uniforms.M, false, pieces.flatMap(p => p.matrix));
+        gl.uniform2fv(uniforms.info, pieces.flatMap(p => [p.depth, p.axis]));
     }
 
-    function bake() {
-        base = strokes.length ? { field: field(strokes), matrix: basis([0, 0]), depth: 0, axis: 0 } : null;
-        extra = extra.slice(0, base ? MAX_PIECES - 1 : MAX_PIECES);
-        upload();
+    // A piece's distance field and spin axis, after its lines changed
+    function bake(piece) {
+        const points = piece.lines.flat();
+        piece.field = field(piece.lines);
+        piece.axis = points.reduce((sum, p) => sum + p[0] / 256 - 1, 0) / points.length;
+        return piece;
     }
 
     // The shader's distance function on the CPU, to find the surface under the finger
     function distance(p) {
         let best = 9;
-        for (const k of pieces()) {
+        for (const k of pieces) {
             const m = k.matrix;
             const q = [0, 1, 2].map(i => p[0] * m[i * 3] + p[1] * m[i * 3 + 1] + p[2] * m[i * 3 + 2]);
             q[2] -= k.depth;
@@ -233,9 +235,10 @@ void main(){
     // Object coordinates in [-1, 1] to mask pixels
     const toMask = ([x, y]) => [(x + 1) * 256, (1 - y) * 256];
 
-    // A new piece, drawn on the surface under the line's first point, facing the viewer
-    function addPiece(line) {
-        if (pieces().length >= MAX_PIECES) return;
+    // A stroke lands on the surface under its first point, facing the viewer (on empty
+    // space, on the middle plane). Strokes in the same plane seen from the same angle join
+    // into one piece, so a shape can take many lines. False when there's no room for more.
+    function addLine(line) {
         const matrix = basis(rotation);
         const [x, y] = line[0];
         const world = v => [0, 1, 2].map(i => matrix[i] * v[0] + matrix[3 + i] * v[1] + matrix[6 + i] * v[2]);
@@ -249,11 +252,21 @@ void main(){
             }
             far += d * 0.7;
         }
-        const k = (3.2 - depth) / 2.4;
-        const points = line.map(([a, b]) => toMask([a * k, b * k]));
-        const axis = line.reduce((n, p) => n + p[0] * k, 0) / line.length;
-        extra.push({ field: field([points]), matrix, depth, axis });
+        // the closest in depth of the pieces drawn from this angle
+        const distanceTo = p => Math.abs(p.depth - depth);
+        let piece = pieces.filter(p => p.matrix.every((v, i) => v === matrix[i])).sort((a, b) => distanceTo(a) - distanceTo(b))[0];
+        // a new plane gets its own piece while there's room, then joins the closest one
+        if (!piece || (distanceTo(piece) >= SAME_PLANE && pieces.length < MAX_PIECES)) {
+            if (pieces.length >= MAX_PIECES) return false;
+            piece = { lines: [], matrix, depth };
+            pieces.push(piece);
+        }
+        const k = (3.2 - piece.depth) / 2.4;
+        piece.lines.push(line.map(([a, b]) => toMask([a * k, b * k])));
+        history.push(piece);
+        bake(piece);
         upload();
+        return true;
     }
 
     // The starter shape, sized to the window's shorter side so a phone shows all of it
@@ -321,8 +334,8 @@ void main(){
         canvas.addEventListener('webglcontextrestored', () => {
             if (initProgram()) upload();
         });
-        if (example) strokes = [heart()];
-        bake();
+        if (example) pieces = [bake({ lines: [heart()], matrix: basis([0, 0]), depth: 0 })];
+        upload();
     }
 
     // Returns the layer's canvas, re-rendered if it changed. paused: hold the animation.
@@ -340,7 +353,7 @@ void main(){
         }
 
         const now = performance.now();
-        const spinning = tool === 'spin' && !paused;
+        const spinning = spin && !paused && !pending && now - lastTouch > SPIN_RESUME_MS;
         if (spinning) rotation[0] += SPIN_SPEED * Math.min(now - lastRender, 100) / 1000;
         if (!dirty && !spinning && (paused || now - lastRender < ANIMATION_MS)) return canvas;
 
@@ -360,7 +373,7 @@ void main(){
     function composite(ctx, paused) {
         const picture = render(paused);
         if (picture) ctx.drawImage(picture, 0, 0, ctx.canvas.width, ctx.canvas.height);
-        if (!pending || tool === 'turn') return;
+        if (!pending) return;
         ctx.save();
         ctx.strokeStyle = '#fff';
         ctx.lineWidth = 6;
@@ -371,49 +384,50 @@ void main(){
         ctx.restore();
     }
 
-    // One gesture (finger or mouse drag) in window pixels
+    // One stroke (finger or mouse drag) in window pixels
     function start(point) {
         pending = [point];
+        lastTouch = performance.now();
     }
 
     function move(point) {
         if (!pending) return;
-        if (tool === 'turn') {
-            const last = pending[0];
-            rotation[0] -= (point.x - last.x) * 0.01;
-            rotation[1] = Math.max(-1.4, Math.min(1.4, rotation[1] - (point.y - last.y) * 0.01));
-            pending[0] = point;
-            dirty = true;
-        } else if (tool === 'sketch' || tool === 'add') {
-            pending.push(point);
-        }
+        pending.push(point);
+        lastTouch = performance.now();
     }
 
+    // False when the stroke didn't fit any more
     function end() {
         const line = pending;
         pending = null;
-        if (!line) return;
-        if (tool === 'sketch') {
-            if (example) strokes = [];
+        lastTouch = performance.now();
+        if (!line) return true;
+        if (example) {
+            // the first stroke replaces the starter shape
+            pieces = [];
             example = false;
-            // the base shape lies at depth 0, facing front
-            const k = 3.2 / 2.4;
-            strokes.push(line.map(p => toMask(toUv(p).map(v => v * k))));
-            bake();
-        } else if (tool === 'add') {
-            example = false;
-            addPiece(line.map(toUv));
         }
+        return addLine(line.map(toUv));
     }
 
     const cancel = () => { pending = null; };
 
-    function setTool(next) {
-        tool = next;
-        pending = null;
-        // Sketching draws the base shape, which is seen from the front
-        if (tool === 'sketch') rotation = [0, 0];
+    // Rotates by a drag of dx, dy pixels
+    function turn(dx, dy) {
+        rotation[0] -= dx * 0.01;
+        rotation[1] = Math.max(-1.4, Math.min(1.4, rotation[1] - dy * 0.01));
+        lastTouch = performance.now();
         dirty = true;
+    }
+
+    function setDrawing(on) {
+        drawing = on;
+        pending = null;
+    }
+
+    function setSpin(on) {
+        spin = on;
+        lastTouch = -Infinity; // starts at once
     }
 
     function setMode(next) {
@@ -421,41 +435,30 @@ void main(){
         dirty = true;
     }
 
-    function setRotation(yaw, pitch) {
-        rotation = [yaw, pitch];
-        dirty = true;
-    }
-
-    function addStroke(points) {
-        const previous = tool;
-        tool = previous === 'add' ? 'add' : 'sketch';
-        pending = points.slice();
-        end();
-        tool = previous;
-    }
-
-    // The last added piece, then the base shape's last line
+    // The last stroke
     function undo() {
-        if (extra.length) extra.pop();
-        else {
-            strokes.pop();
-            example = false;
-        }
-        if (gl) bake();
+        const piece = history.pop();
+        if (!piece) return;
+        piece.lines.pop();
+        if (piece.lines.length) bake(piece);
+        else pieces.splice(pieces.indexOf(piece), 1);
+        upload();
     }
 
     function clear() {
-        strokes = [];
-        extra = [];
-        base = null;
+        pieces = [];
+        history = [];
         pending = null;
         example = false;
         upload();
     }
 
     return {
-        composite, render, start, move, end, cancel, addStroke, setTool, setMode, setRotation, undo, clear,
-        get tool() { return tool; },
+        composite, render, start, move, end, cancel, turn, setDrawing, setSpin, setMode, undo, clear,
+        get drawing() { return drawing; },
+        get spin() { return spin; },
+        get rotation() { return [...rotation]; },
+        get strokes() { return history.length; },
         get renders() { return renders; }
     };
 })();
