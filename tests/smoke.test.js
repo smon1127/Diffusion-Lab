@@ -401,3 +401,116 @@ test('Draw 3D takes the brush color, with rainbow one box away', async () => {
     assert.deepEqual(await page.evaluate(() => draw3d.colors), [null, '#ff0000', '#0000ff']);
     assert.deepEqual(errors, []);
 });
+
+test('Draw 3D: three fingers move and zoom the shape, and drawing follows', async () => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto(url);
+    await settle();
+    await page.evaluate(() => {
+        for (const [id, on] of [['fluid', false], ['draw', false], ['draw3d', true]]) {
+            setCameraLayerChecked(id, on);
+            setCameraLayer(id, on);
+        }
+        draw3d.clear();
+        togglePanelVisibility(); // the menu is in the way
+    });
+    // Three fingers around (640, 360), twisted and moved, then lifted one by one
+    const gesture = (dx, dy, twist) => page.evaluate(([dx, dy, twist]) => {
+        const fingers = t => [0, 1, 2].map(identifier => {
+            const angle = identifier * 2 * Math.PI / 3 + twist * t;
+            return new Touch({ identifier, target: document.body, clientX: 640 + dx * t + 90 * Math.cos(angle), clientY: 360 + dy * t + 90 * Math.sin(angle) });
+        });
+        const fire = (type, touches, changedTouches) => document.body.dispatchEvent(
+            new TouchEvent(type, { bubbles: true, cancelable: true, touches, targetTouches: touches, changedTouches }));
+        fire('touchstart', fingers(0), fingers(0));
+        for (let i = 1; i <= 10; i++) fire('touchmove', fingers(i / 10), fingers(i / 10));
+        const end = fingers(1);
+        fire('touchend', end.slice(0, 2), end.slice(2));
+        fire('touchmove', end.slice(0, 2).map(t => new Touch({ identifier: t.identifier, target: document.body, clientX: t.clientX + 60, clientY: t.clientY })), end.slice(0, 2));
+        fire('touchend', [], end.slice(0, 2));
+    }, [dx, dy, twist]);
+    // The middle and width of what's shown, in window pixels
+    const shown = async () => {
+        await painted();
+        return page.evaluate(() => {
+            const { canvas, ctx } = layerOutput;
+            const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+            let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+            for (let y = 0; y < canvas.height; y += 2) for (let x = 0; x < canvas.width; x += 2) {
+                if (data[(y * canvas.width + x) * 4 + 3] < 200 || data[(y * canvas.width + x) * 4] < 20) continue;
+                left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+            }
+            const k = window.innerWidth / canvas.width;
+            return { x: (left + right) / 2 * k, y: (top + bottom) / 2 * k, width: (right - left) * k };
+        });
+    };
+    await drag([540, 360], [740, 360]);
+    const before = await shown();
+    const rotation = await page.evaluate(() => draw3d.rotation);
+    await gesture(200, 100, 0);
+    const moved = await shown();
+    assert.ok(Math.abs(moved.x - before.x - 200) < 40 && Math.abs(moved.y - before.y - 100) < 40, `moved: ${JSON.stringify([before, moved])}`);
+    await gesture(0, 0, Math.PI / 4);
+    assert.ok(await page.evaluate(() => draw3d.view.zoom) > 1.6, 'a twist zooms in');
+    assert.ok((await shown()).width > moved.width * 1.4);
+    assert.deepEqual(await page.evaluate(() => draw3d.rotation), rotation, 'and turns nothing');
+    await gesture(0, 0, -Math.PI / 2);
+    assert.ok(await page.evaluate(() => draw3d.view.zoom) < 1, 'the other way zooms out');
+    // a new line lands under the finger, however the shape was moved
+    await page.locator('#cameraLayersList [data-layer="draw3d"] .camera-layer-clear').evaluate(button => button.click());
+    assert.deepEqual(await page.evaluate(() => draw3d.view), { zoom: 1, shift: [0, 0] }, 'clear resets the view');
+    await gesture(300, 150, -Math.PI / 4);
+    await drag([150, 120], [350, 120]);
+    const line = await shown();
+    assert.ok(Math.abs(line.x - 250) < 30 && Math.abs(line.y - 120) < 30, `under the finger: ${JSON.stringify(line)}`);
+    // the mouse does the same
+    const view = await page.evaluate(() => draw3d.view);
+    await page.mouse.move(600, 300);
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(700, 300, { steps: 4 });
+    await page.mouse.up({ button: 'middle' });
+    await page.keyboard.down('Alt');
+    await page.mouse.wheel(0, -200);
+    await page.keyboard.up('Alt');
+    await page.waitForTimeout(100);
+    const after = await page.evaluate(() => draw3d.view);
+    assert.ok(after.shift[0] > view.shift[0] && after.zoom > view.zoom);
+    assert.equal(await page.evaluate(() => draw3d.strokes), 1);
+    assert.deepEqual(errors, []);
+});
+
+test('Draw 3D: the Smooth slider rounds the shape and is remembered', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(url + '?ui=next');
+    await settle();
+    await page.evaluate(() => {
+        for (const [id, on] of [['fluid', false], ['draw', false], ['draw3d', true]]) {
+            setCameraLayerChecked(id, on);
+            setCameraLayer(id, on);
+        }
+        draw3d.clear();
+        sheets.close();
+        // a zigzag, whose corners have something to round
+        draw3d.start({ x: 80, y: 300 });
+        for (let i = 1; i <= 10; i++) draw3d.move({ x: 80 + i * 22, y: 300 + (i % 2) * 90 });
+        draw3d.end();
+    });
+    const picture = async () => {
+        await painted();
+        return page.evaluate(() => layerOutput.canvas.toDataURL());
+    };
+    await page.evaluate(() => { config.DRAW3D_RAINBOW = false; }); // still colors, to compare
+    const sharp = await picture();
+    const slider = page.locator('body > .draw3d-tools #draw3dSmooth');
+    assert.equal(await slider.isVisible(), true);
+    await slider.fill('1');
+    assert.notEqual(await picture(), sharp);
+    assert.ok(await painted() > 0, 'thin lines survive');
+    await slider.fill('0');
+    assert.equal(await picture(), sharp, 'and back');
+    await slider.fill('0.5');
+    await page.reload();
+    await settle();
+    assert.equal(await slider.inputValue(), '0.5');
+    assert.deepEqual(errors, []);
+});

@@ -3308,6 +3308,26 @@
                 gap: 6px;
             }
 
+            .draw3d-smooth {
+                grid-column: 1 / -1;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                font-size: 12px;
+                color: var(--text-primary);
+            }
+
+            .camera-layer .draw3d-smooth {
+                flex: none;
+            }
+
+            .draw3d-smooth input {
+                flex: 1;
+                min-width: 0;
+                accent-color: var(--accent-color);
+                touch-action: none;
+            }
+
             .draw3d-tools button {
                 height: 28px;
                 border-radius: 4px;
@@ -3964,11 +3984,12 @@
                                 <span class="camera-layer-handle" title="Drag to reorder"><i class="fas fa-grip-vertical"></i></span>
                                 <label><input type="checkbox" onchange="setCameraLayer('draw3d', this.checked)"> Draw 3D</label>
                                 <div class="tooltip"><span class="info-icon">i</span>
-                                    <span class="tooltiptext">Draw 3D: with Draw on, drag with one finger or the mouse; a stroke on the shape sits on its surface. Off, the drag stirs the fluid. Turn: two-finger drag, right-drag or trackpad scroll. Spin pauses while you draw. Undo: two-finger double tap or Ctrl+Z. Color: the same brush color as Draw; hold two fingers still for a second, or Shift+click and hold. Rainbow is a box in the color picker.</span>
+                                    <span class="tooltiptext">Draw 3D: with Draw on, drag with one finger or the mouse; a stroke on the shape sits on its surface. Off, the drag stirs the fluid. Turn: two-finger drag, right-drag or trackpad scroll. Move: three-finger drag, middle-drag or Shift+right-drag. Zoom: twist three fingers, or Alt+scroll. Clear resets position and zoom. Spin pauses while you draw. Undo: two-finger double tap or Ctrl+Z. Color: the same brush color as Draw; hold two fingers still for a second, or Shift+click and hold. Rainbow is a box in the color picker.</span>
                                 </div>
                                 <div class="draw3d-tools" role="toolbar" aria-label="Draw 3D">
                                     <button type="button" data-draw3d="draw" aria-pressed="true" onclick="toggleDraw3d('draw')"><i class="fas fa-pen" aria-hidden="true"></i> Draw</button>
                                     <button type="button" data-draw3d="spin" aria-pressed="false" onclick="toggleDraw3d('spin')"><i class="fas fa-rotate" aria-hidden="true"></i> Spin</button>
+                                    <label class="draw3d-smooth">Smooth <input type="range" id="draw3dSmooth" min="0" max="1" step="0.01" value="0"></label>
                                 </div>
                                 <button type="button" class="camera-layer-pick camera-layer-clear" title="Clear 3D shape" aria-label="Clear 3D shape" onclick="draw3d.clear()"><i class="fas fa-trash"></i></button>
                                 <button type="button" id="draw3dColor" class="camera-layer-pick draw3d-color" title="3D color" aria-label="3D color" onclick="openDrawColorPicker()"></button>

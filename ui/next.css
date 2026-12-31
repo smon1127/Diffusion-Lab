@@ -65,6 +65,13 @@
     -webkit-backdrop-filter: blur(40px);
 }
 
+.ui-next body > .draw3d-tools .draw3d-smooth {
+    height: 44px;
+    padding: 0 8px;
+    gap: 12px;
+    font-size: 14px;
+}
+
 .ui-next body > .draw3d-tools button {
     height: 44px;
     border: none;
