@@ -3363,6 +3363,34 @@
                 display: flex;
             }
 
+            .rainbow-row {
+                display: none;
+                width: 100%;
+                align-items: center;
+                gap: 8px;
+                padding: 4px 16px;
+                color: var(--text-primary);
+                font-size: 12px;
+            }
+
+            .clr-picker.draw-picker.paints-3d .rainbow-row {
+                display: flex;
+            }
+
+            .clr-picker.draw-picker.no-brush-size .brush-size-row {
+                display: none;
+            }
+
+            .camera-layer .draw3d-color {
+                width: 40px;
+                height: 24px;
+                padding: 0;
+                border: 1px solid var(--border-color);
+                border-radius: 4px;
+                cursor: pointer;
+                background: linear-gradient(90deg, #f33, #fd3, #3d6, #3bf, #a4f);
+            }
+
             .brush-size-row input {
                 flex: 1;
                 min-width: 0;
@@ -3936,13 +3964,14 @@
                                 <span class="camera-layer-handle" title="Drag to reorder"><i class="fas fa-grip-vertical"></i></span>
                                 <label><input type="checkbox" onchange="setCameraLayer('draw3d', this.checked)"> Draw 3D</label>
                                 <div class="tooltip"><span class="info-icon">i</span>
-                                    <span class="tooltiptext">Draw 3D: with Draw on, drag with one finger or the mouse; a stroke on the shape sits on its surface. Off, the drag stirs the fluid. Turn: two-finger drag, right-drag or trackpad scroll. Spin pauses while you draw. Undo: two-finger double tap or Ctrl+Z.</span>
+                                    <span class="tooltiptext">Draw 3D: with Draw on, drag with one finger or the mouse; a stroke on the shape sits on its surface. Off, the drag stirs the fluid. Turn: two-finger drag, right-drag or trackpad scroll. Spin pauses while you draw. Undo: two-finger double tap or Ctrl+Z. Color: the same brush color as Draw; hold two fingers still for a second, or Shift+click and hold. Rainbow is a box in the color picker.</span>
                                 </div>
                                 <div class="draw3d-tools" role="toolbar" aria-label="Draw 3D">
                                     <button type="button" data-draw3d="draw" aria-pressed="true" onclick="toggleDraw3d('draw')"><i class="fas fa-pen" aria-hidden="true"></i> Draw</button>
                                     <button type="button" data-draw3d="spin" aria-pressed="false" onclick="toggleDraw3d('spin')"><i class="fas fa-rotate" aria-hidden="true"></i> Spin</button>
                                 </div>
                                 <button type="button" class="camera-layer-pick camera-layer-clear" title="Clear 3D shape" aria-label="Clear 3D shape" onclick="draw3d.clear()"><i class="fas fa-trash"></i></button>
+                                <button type="button" id="draw3dColor" class="camera-layer-pick draw3d-color" title="3D color" aria-label="3D color" onclick="openDrawColorPicker()"></button>
                             </li>
                             <li class="camera-layer" data-layer="video">
                                 <span class="camera-layer-handle" title="Drag to reorder"><i class="fas fa-grip-vertical"></i></span>

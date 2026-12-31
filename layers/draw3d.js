@@ -31,7 +31,8 @@ uniform float t,thick;
 uniform int mode;
 uniform vec2 rot;
 uniform vec2 res;
-uniform vec3 tint,lamp;
+uniform vec4 tint[8]; // each piece's color and opacity
+uniform vec3 lamp;
 uniform float rainbow,power,ambient,view;
 out vec4 col;
 float shape(vec2 p,int i){
@@ -56,6 +57,18 @@ float map(vec3 p){
   }
   return d;
 }
+// the pieces' colors, blended where they meet like their shapes are in map()
+vec4 paint(vec3 p){
+  vec4 c=vec4(0);
+  float d=9.;
+  for(int i=0;i<count;i++){
+    float e=piece(p*M[i],i);
+    float h=clamp(.5+.5*(d-e)/.08,0.,1.);
+    c=mix(c,tint[i],h);
+    d=mix(d,e,h)-.08*h*(1.-h);
+  }
+  return c;
+}
 mat3 turn(vec2 a){
   float c=cos(a.x),s=sin(a.x),C=cos(a.y),S=sin(a.y);
   return mat3(c,0,-s,0,1,0,s,0,c)*mat3(1,0,0,0,C,S,0,-S,C);
@@ -76,8 +89,9 @@ void main(){
       float l=max(dot(n,ld),0.);
       float shine=pow(max(dot(reflect(-ld,n),-rd),0.),32.);
       vec3 base=.55+.45*cos(vec3(0,2.1,4.2)+p.y*2.+n.x+t*.6);
-      base=mix(tint,base,rainbow);
-      col=vec4(base*(ambient+power*l)+(shine*.5+pow(1.-max(dot(n,-rd),0.),3.)*.3)*power,1);
+      vec4 own=rainbow>.5?vec4(base,1):paint(p);
+      // premultiplied, as the canvas expects
+      col=vec4(min(own.rgb*(ambient+power*l)+(shine*.5+pow(1.-max(dot(n,-rd),0.),3.)*.3)*power,1.)*own.a,own.a);
       return;
     }
     far+=d*.7;
@@ -97,8 +111,10 @@ void main(){
     let spin = false;           // rotates by itself while left alone
     let lastTouch = -Infinity;
     let mode = 0;               // 0 puffy, 1 extruded, 2 spun
+    let brush = '#ffffff';      // the brush color shared with Draw, #rrggbb or #rrggbbaa
+    let rainbow = true;         // moving colors over the whole shape, instead of the strokes' own
     let rotation = [0.5, -0.25];
-    let pieces = [];            // {lines, field, matrix, depth, axis}; lines are mask points
+    let pieces = [];            // {lines, field, matrix, depth, axis, color}; lines are mask points
     let history = [];           // the piece each stroke went into, for undo
     let example = true;         // still showing the starter heart
     let pending = null;         // stroke in progress, in window pixels
@@ -192,6 +208,15 @@ void main(){
         pieces.forEach((p, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, FIELD, FIELD, 1, gl.RED, gl.FLOAT, p.field));
         gl.uniformMatrix3fv(uniforms.M, false, pieces.flatMap(p => p.matrix));
         gl.uniform2fv(uniforms.info, pieces.flatMap(p => [p.depth, p.axis]));
+        uploadColors();
+    }
+
+    const rgba = color => [1, 3, 5, 7].map(i => (i < color.length ? parseInt(color.slice(i, i + 2), 16) / 255 : 1));
+
+    // A piece without a color of its own (drawn in rainbow) takes the brush's
+    function uploadColors() {
+        dirty = true;
+        if (gl && pieces.length) gl.uniform4fv(uniforms.tint, pieces.flatMap(p => rgba(p.color || brush)));
     }
 
     // A piece's distance field and spin axis, after its lines changed
@@ -237,9 +262,10 @@ void main(){
 
     // A stroke lands on the surface under its first point, facing the viewer (on empty
     // space, on the middle plane). Strokes in the same plane seen from the same angle join
-    // into one piece, so a shape can take many lines. False when there's no room for more.
+    // and color into one piece, so a shape can take many lines. False when there's no room.
     function addLine(line) {
         const matrix = basis(rotation);
+        const color = rainbow ? null : brush;
         const [x, y] = line[0];
         const world = v => [0, 1, 2].map(i => matrix[i] * v[0] + matrix[3 + i] * v[1] + matrix[6 + i] * v[2]);
         const length = Math.hypot(x, y, 2.4), origin = [0, 0, 3.2], direction = [x / length, y / length, -2.4 / length];
@@ -254,11 +280,11 @@ void main(){
         }
         // the closest in depth of the pieces drawn from this angle
         const distanceTo = p => Math.abs(p.depth - depth);
-        let piece = pieces.filter(p => p.matrix.every((v, i) => v === matrix[i])).sort((a, b) => distanceTo(a) - distanceTo(b))[0];
+        let piece = pieces.filter(p => p.color === color && p.matrix.every((v, i) => v === matrix[i])).sort((a, b) => distanceTo(a) - distanceTo(b))[0];
         // a new plane gets its own piece while there's room, then joins the closest one
         if (!piece || (distanceTo(piece) >= SAME_PLANE && pieces.length < MAX_PIECES)) {
             if (pieces.length >= MAX_PIECES) return false;
-            piece = { lines: [], matrix, depth };
+            piece = { lines: [], matrix, depth, color };
             pieces.push(piece);
         }
         const k = (3.2 - piece.depth) / 2.4;
@@ -310,8 +336,6 @@ void main(){
         // The demo's light: from the side 32 degrees, 37 degrees high
         const az = 32 * Math.PI / 180, el = 37 * Math.PI / 180;
         gl.uniform3f(uniforms.lamp, Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
-        gl.uniform3f(uniforms.tint, 1, 0.36, 0.54);
-        gl.uniform1f(uniforms.rainbow, 1);
         gl.uniform1f(uniforms.power, 0.75);
         gl.uniform1f(uniforms.ambient, 0.3);
         gl.uniform1f(uniforms.thick, THICKNESS);
@@ -355,11 +379,12 @@ void main(){
         const now = performance.now();
         const spinning = spin && !paused && !pending && now - lastTouch > SPIN_RESUME_MS;
         if (spinning) rotation[0] += SPIN_SPEED * Math.min(now - lastRender, 100) / 1000;
-        if (!dirty && !spinning && (paused || now - lastRender < ANIMATION_MS)) return canvas;
+        if (!dirty && !spinning && (paused || !rainbow || now - lastRender < ANIMATION_MS)) return canvas;
 
         gl.viewport(0, 0, width, height);
         gl.uniform1f(uniforms.t, now / 1000);
         gl.uniform1i(uniforms.mode, mode);
+        gl.uniform1f(uniforms.rainbow, rainbow ? 1 : 0);
         gl.uniform2f(uniforms.rot, rotation[0], rotation[1]);
         gl.uniform2f(uniforms.res, width, height);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -375,7 +400,7 @@ void main(){
         if (picture) ctx.drawImage(picture, 0, 0, ctx.canvas.width, ctx.canvas.height);
         if (!pending) return;
         ctx.save();
-        ctx.strokeStyle = '#fff';
+        ctx.strokeStyle = rainbow ? '#fff' : brush;
         ctx.lineWidth = 6;
         ctx.lineCap = ctx.lineJoin = 'round';
         ctx.beginPath();
@@ -435,6 +460,14 @@ void main(){
         dirty = true;
     }
 
+    // The brush color, and whether the shape shows rainbow colors instead
+    function setPaint(color, asRainbow) {
+        if (color === brush && asRainbow === rainbow) return;
+        brush = color;
+        rainbow = asRainbow;
+        uploadColors();
+    }
+
     // The last stroke
     function undo() {
         const piece = history.pop();
@@ -454,7 +487,8 @@ void main(){
     }
 
     return {
-        composite, render, start, move, end, cancel, turn, setDrawing, setSpin, setMode, undo, clear,
+        composite, render, start, move, end, cancel, turn, setDrawing, setSpin, setMode, setPaint, undo, clear,
+        get colors() { return pieces.map(p => p.color || null); },
         get drawing() { return drawing; },
         get spin() { return spin; },
         get rotation() { return [...rotation]; },

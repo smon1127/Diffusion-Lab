@@ -329,3 +329,61 @@ test('two-finger double tap undoes a 3D stroke, with Draw on or off', async () =
     await page.evaluate(() => toggleDraw3d('draw'));
     assert.deepEqual(errors, []);
 });
+
+test('Draw 3D takes the brush color, with rainbow one box away', async () => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto(url);
+    await settle();
+    await page.evaluate(() => {
+        for (const [id, on] of [['fluid', false], ['draw', false], ['draw3d', true]]) {
+            setCameraLayerChecked(id, on);
+            setCameraLayer(id, on);
+        }
+        draw3d.clear();
+        togglePanelVisibility(); // the menu is in the way
+    });
+    // Reddest pixels of the picture, to tell a red shape from a rainbow one
+    const redShare = async () => {
+        await painted();
+        return page.evaluate(() => {
+            const { canvas, ctx } = layerOutput;
+            const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+            let shown = 0, red = 0;
+            for (let i = 0; i < data.length; i += 16) {
+                if (data[i + 3] < 200 || data[i] + data[i + 1] + data[i + 2] < 40) continue; // background
+                shown++;
+                if (data[i] > 2 * data[i + 1] && data[i] > 2 * data[i + 2]) red++;
+            }
+            return red / shown;
+        });
+    };
+    await drag([300, 300], [600, 300]);
+    // the rainbow's colors move, so only a picked color is checked in the picture
+    assert.equal(await page.evaluate(() => config.DRAW3D_RAINBOW), true);
+
+    // holding Shift+click still opens the picker, with no size slider while Draw is off
+    await page.keyboard.down('Shift');
+    await page.mouse.move(640, 360);
+    await page.mouse.down();
+    await page.waitForTimeout(1500);
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+    assert.equal(await page.locator('#draw3dRainbow').isVisible(), true);
+    assert.equal(await page.locator('#brushSizeSlider').isVisible(), false);
+    await page.locator('#clr-picker .clr-swatches button').nth(1).click(); // #FF0080
+    await page.evaluate(() => updateDrawColor('#ff0000'));
+    assert.equal(await page.locator('#draw3dRainbow').isChecked(), false);
+    assert.ok(await redShare() > 0.6, 'the rainbow stroke takes the picked color');
+
+    // a stroke keeps the color it was drawn with
+    await page.locator('#draw3dRainbow').check();
+    assert.equal(await page.evaluate(() => config.DRAW3D_RAINBOW), true, 'rainbow again');
+    await page.locator('#draw3dRainbow').uncheck();
+    await page.locator('.draw-picker-backdrop').click({ position: { x: 5, y: 5 } });
+    await page.waitForTimeout(600);
+    await drag([300, 500], [600, 500]);
+    await page.evaluate(() => updateDrawColor('#0000ff'));
+    await drag([300, 150], [600, 150]);
+    assert.deepEqual(await page.evaluate(() => draw3d.colors), [null, '#ff0000', '#0000ff']);
+    assert.deepEqual(errors, []);
+});

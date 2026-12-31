@@ -148,7 +148,8 @@ const commonParams = {
     MEDIA_SCALE: 1.0,             // Media layer width, as a share of the screen width
     VIDEO_INPUT_DEVICE_ID: null,  // Video input layer: the chosen video device (null = not chosen yet)
     VIDEO_INPUT_SCALE: 1.0,       // Video input layer width, as a share of the screen width
-    DRAW_COLOR: '#ffffff',       // Draw layer: brush color, with opacity as #rrggbbaa
+    DRAW_COLOR: '#ffffff',       // Draw and Draw 3D: brush color, with opacity as #rrggbbaa
+    DRAW3D_RAINBOW: true,        // Draw 3D: rainbow colors instead of the brush color
     DRAW_SIZE: 12,                // brush width, px
     // Layer settings
     CAMERA_REMOVE_BG: true,       // camera layer: Remove background
@@ -7745,7 +7746,8 @@ function drawLayer(ctx, id) {
     } else if (id === 'draw') {
         drawDrawLayer(ctx);
     } else if (id === 'draw3d') {
-        draw3d.composite(ctx, aiLoading); // no animation while the AI loads
+        draw3d.setPaint(config.DRAW_COLOR, config.DRAW3D_RAINBOW);
+            draw3d.composite(ctx, aiLoading); // no animation while the AI loads
     } else if (id === 'color') {
         ctx.fillStyle = rgbToHex(config.BACK_COLOR.r, config.BACK_COLOR.g, config.BACK_COLOR.b);
         ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -8015,7 +8017,8 @@ function initDraw3dInput() {
     const touch = e => {
         const fingers = Array.from(e.touches).filter(t => isDrawTarget(t.target));
         if (fingers.length === 1 && draw3dDrawing()) claim(e);
-        if (fingers.length !== 2 || !draw3dTurns()) {
+        // not under the color picker, which a two-finger hold opens
+        if (fingers.length !== 2 || !draw3dTurns() || document.querySelector('.draw-picker-backdrop')) {
             twoFingers = null;
             return;
         }
@@ -8160,8 +8163,8 @@ function twoFingerTap(time) {
     togglePanelVisibility();
 }
 
-// With the Draw layer on, holding two fingers or Shift+click still, anywhere, opens the brush
-// color picker. Moving (drawing, or pinching the brush size) calls it off.
+// With Draw or Draw 3D on, holding two fingers or Shift+click still, anywhere, opens the brush
+// color picker. Moving (drawing, turning, or pinching the brush size) calls it off.
 function initPickerHold() {
     let timer = null;
     let from = null; // where the fingers or the mouse were when the hold began
@@ -8171,7 +8174,7 @@ function initPickerHold() {
     };
     const start = points => {
         cancel();
-        if (!cameraLayerOn('draw') || (points.length === 2 && draw3dDrawing())) return;
+        if (!cameraLayerOn('draw') && !cameraLayerOn('draw3d')) return;
         from = points;
         timer = setTimeout(() => {
             from = null;
@@ -8237,7 +8240,7 @@ function initPanelHeader() {
     header.addEventListener('touchcancel', () => { gesture = null; });
 }
 
-// The Draw layer's color picker, in the middle of the screen. The backdrop takes the
+// The brush color picker, in the middle of the screen. The backdrop takes the
 // click or tap that closes it, so nothing underneath reacts.
 function openDrawColorPicker() {
     const input = document.getElementById('drawColorPicker');
@@ -8273,10 +8276,23 @@ function initBrushSizeSlider() {
         showBrushSize();
     });
     slider.addEventListener('change', saveConfig);
+    const rainbow = document.createElement('label');
+    rainbow.className = 'rainbow-row';
+    rainbow.innerHTML = '<input type="checkbox" id="draw3dRainbow"> Rainbow 3D shape';
+    picker.insertBefore(rainbow, row);
+    rainbow.querySelector('input').addEventListener('change', e => {
+        config.DRAW3D_RAINBOW = e.target.checked;
+        showDrawPaint();
+        saveConfig();
+    });
     // before Coloris opens and places the picker, so it has its full height
     input.addEventListener('click', () => {
         picker.classList.add('draw-picker');
+        picker.classList.toggle('paints-3d', cameraLayerOn('draw3d'));
+        // the size is Draw's brush only
+        picker.classList.toggle('no-brush-size', cameraLayerOn('draw3d') && !cameraLayerOn('draw'));
         showBrushSize();
+        showDrawPaint();
     });
     input.addEventListener('close', () => picker.classList.remove('draw-picker'));
 }
@@ -8288,11 +8304,22 @@ function showBrushSize() {
     document.getElementById('brushSizeValue').textContent = Math.round(config.DRAW_SIZE);
 }
 
+// Draw 3D's swatch and the picker's Rainbow box
+function showDrawPaint() {
+    const swatch = document.getElementById('draw3dColor');
+    if (swatch) swatch.style.background = config.DRAW3D_RAINBOW ? '' : config.DRAW_COLOR; // '': the CSS rainbow
+    const box = document.getElementById('draw3dRainbow');
+    if (box) box.checked = config.DRAW3D_RAINBOW;
+}
+
 function updateDrawColor(color) {
     config.DRAW_COLOR = color;
+    // a color picked for the 3D shape replaces its rainbow
+    if (cameraLayerOn('draw3d')) config.DRAW3D_RAINBOW = false;
     const swatch = document.getElementById('drawColorPicker');
     swatch.value = color;
     swatch.style.backgroundColor = color;
+    showDrawPaint();
     saveConfig();
 }
 
@@ -10590,6 +10617,7 @@ function resetValues() {
         config.STATIC_COLOR = { r: 0, g: 0.831, b: 1 }; // Default cyan color
         config.BACK_COLOR = { r: 0, g: 0, b: 0 }; // Default black background
         config.DRAW_COLOR = '#ffffff';
+        config.DRAW3D_RAINBOW = true;
         config.DRAW_SIZE = 12;
         
         // Restore telegram settings
@@ -10872,7 +10900,8 @@ function initializeColorPickers() {
         }
     }
     
-    // The Draw layer's brush
+    // The brush
+    showDrawPaint();
     const drawColorPicker = document.getElementById('drawColorPicker');
     if (drawColorPicker) {
         drawColorPicker.value = config.DRAW_COLOR;
