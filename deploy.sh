@@ -16,7 +16,7 @@
 # unreachable from the web. Files listed in OBSOLETE are deleted from the server.
 set -euo pipefail
 
-FILES=(index.html script.js prompt-presets.js coloris.min.js coloris.min.css favicon.ico diffusion_lab_teaser.mp4 models/selfie_segmenter.tflite api/runpod.php api/.secrets/.htaccess)
+FILES=(index.html script.js layers/draw3d.js prompt-presets.js coloris.min.js coloris.min.css favicon.ico diffusion_lab_teaser.mp4 models/selfie_segmenter.tflite api/runpod.php api/.secrets/.htaccess)
 SITE_URL="https://diffusionlab.de"
 SECRETS_DIR="api/.secrets" # inside the web folder, blocked by its .htaccess
 # No longer part of the site (the Daydream backend): removed from the server on deploy

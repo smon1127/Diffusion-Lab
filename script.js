@@ -253,6 +253,7 @@ let cameraSegmentation = {
         { id: 'camera', on: true },
         { id: 'media', on: false },  // the image / video chosen for it (kept in IndexedDB)
         { id: 'draw', on: false },
+        { id: 'draw3d', on: false }, // 3D strokes (layers/draw3d.js)
         { id: 'video', on: false },  // a video device, e.g. an NDI or OBS virtual camera
         { id: 'audio', on: false },  // off by default: it asks for the microphone
         { id: 'fluid', on: true },
@@ -5230,9 +5231,10 @@ window.addEventListener('keydown', e => {
     // Require Ctrl modifier for shortcuts to avoid conflicts with text input
     // Use only Ctrl key to avoid interfering with Mac Cmd shortcuts
     // Undo the last stroke (Ctrl or Cmd, as usual for undo)
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && cameraLayerOn('draw')) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && (draw3dTool() || cameraLayerOn('draw'))) {
         e.preventDefault();
-        undoStroke();
+        if (draw3dTool()) draw3d.undo();
+        else undoStroke();
         return;
     }
 
@@ -7630,6 +7632,8 @@ function initLayerOutput() {
     repaintDrawing();
     window.addEventListener('resize', repaintDrawing);
     initDrawInput();
+    initDraw3dInput();
+    setInterval(updatePerfStats, FPS_SAMPLE_MS);
     initPickerHold();
     initBrushWheel();
     layerOutput.canvas = document.getElementById('cameraCanvas');
@@ -7649,7 +7653,9 @@ function resizeLayerOutput() {
 function renderLayers() {
     requestAnimationFrame(renderLayers);
     const out = layerOutput;
+    perfSample.frames++;
     if (out.direct || !frameDue(out.pacing, layerFps())) return;
+    perfSample.composites++;
     const ctx = out.ctx;
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
     // While the AI loads, the camera isn't drawn (and its background removal pauses), so
@@ -7674,6 +7680,8 @@ function drawLayer(ctx, id) {
         drawVideoInputLayer(ctx);
     } else if (id === 'draw') {
         drawDrawLayer(ctx);
+    } else if (id === 'draw3d') {
+        draw3d.composite(ctx, aiLoading); // no animation while the AI loads
     } else if (id === 'color') {
         ctx.fillStyle = rgbToHex(config.BACK_COLOR.r, config.BACK_COLOR.g, config.BACK_COLOR.b);
         ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -7871,6 +7879,71 @@ function initDrawInput() {
     window.addEventListener('touchcancel', endTouch, true);
 }
 
+// Draw 3D: with its layer on and a tool other than Stir chosen, one finger or a plain mouse
+// drag on the picture goes to it instead of the fluid. Shift+drag and two fingers stay with
+// the Draw layer. Capture phase, and propagation stops here, so the fluid never sees it.
+function draw3dTool() {
+    return cameraLayerOn('draw3d') && draw3d.tool !== 'stir' ? draw3d.tool : null;
+}
+
+function initDraw3dInput() {
+    let pointer = null; // the pointerId of the gesture in progress
+    const claim = e => {
+        e.preventDefault();
+        e.stopPropagation();
+    };
+    window.addEventListener('pointerdown', e => {
+        if (!draw3dTool() || !isDrawTarget(e.target)) return;
+        if (!e.isPrimary) { // a second finger: not a 3D stroke after all
+            draw3d.cancel();
+            pointer = null;
+            return;
+        }
+        if (e.button !== 0 || e.shiftKey) return;
+        claim(e); // no mousedown, so no splat
+        pointer = e.pointerId;
+        draw3d.start({ x: e.clientX, y: e.clientY });
+    }, true);
+    window.addEventListener('pointermove', e => {
+        if (e.pointerId !== pointer) return;
+        claim(e);
+        draw3d.move({ x: e.clientX, y: e.clientY });
+    }, true);
+    const finish = keep => e => {
+        if (pointer === null || (e.pointerId !== undefined && e.pointerId !== pointer)) return;
+        pointer = null;
+        if (keep) draw3d.end();
+        else draw3d.cancel();
+    };
+    window.addEventListener('pointerup', finish(true), true);
+    window.addEventListener('pointercancel', finish(false), true);
+    window.addEventListener('blur', finish(false));
+    // The fluid reads touch events, so a single finger is held back from it here
+    const claimTouch = e => {
+        if (draw3dTool() && e.touches.length === 1 && isDrawTarget(e.target)) claim(e);
+    };
+    window.addEventListener('touchstart', claimTouch, { capture: true, passive: false });
+    window.addEventListener('touchmove', claimTouch, { capture: true, passive: false });
+}
+
+// The debug view's frame rates: the page's (animation frames), the composited picture's and
+// Draw 3D's re-renders
+const perfSample = { at: 0, frames: 0, composites: 0, renders: 0 };
+
+function updatePerfStats() {
+    const now = performance.now();
+    const seconds = (now - perfSample.at) / 1000;
+    const rate = n => Math.round(n / seconds);
+    const element = document.getElementById('debugPerf');
+    if (element) {
+        element.textContent = !config.DEBUG_MODE ? '' : layerOutput.direct
+            ? 'Frame rate: turn on a second layer to measure'
+            : `Page ${rate(perfSample.frames)} fps, picture ${rate(perfSample.composites)} fps, ` +
+              `Draw 3D ${rate(draw3d.renders - perfSample.renders)} renders/s`;
+    }
+    Object.assign(perfSample, { at: now, frames: 0, composites: 0, renders: draw3d.renders });
+}
+
 // The brush at its size, shown where it's being resized
 function showBrush({ x, y }) {
     const circle = document.createElement('div');
@@ -7963,6 +8036,10 @@ function twoFingerTap(time) {
     lastTwoFingerTap = second ? -Infinity : time;
     if (navigator.vibrate) navigator.vibrate(second ? [100, 50, 100] : 50);
     if (!second) return;
+    if (draw3dTool()) {
+        draw3d.undo();
+        return;
+    }
     if (cameraLayerOn('draw')) {
         undoStroke();
         return;
