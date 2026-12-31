@@ -5231,9 +5231,9 @@ window.addEventListener('keydown', e => {
     // Require Ctrl modifier for shortcuts to avoid conflicts with text input
     // Use only Ctrl key to avoid interfering with Mac Cmd shortcuts
     // Undo the last stroke (Ctrl or Cmd, as usual for undo)
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && (draw3dDrawing() || cameraLayerOn('draw'))) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && (draw3dTurns() || cameraLayerOn('draw'))) {
         e.preventDefault();
-        if (draw3dDrawing()) draw3d.undo();
+        if (draw3dTurns()) draw3d.undo();
         else undoStroke();
         return;
     }
@@ -7961,6 +7961,7 @@ function initDraw3dInput() {
     let pointer = null; // the pointerId of the drag in progress
     let turning = null; // where it last was, for a right-drag
     let twoFingers = null; // the point between them, while turning
+    let resting = false; // not moved far yet: a tap must not turn the shape
     const claim = e => {
         e.preventDefault();
         e.stopPropagation();
@@ -8020,8 +8021,15 @@ function initDraw3dInput() {
         }
         claim(e);
         const middle = { x: (fingers[0].clientX + fingers[1].clientX) / 2, y: (fingers[0].clientY + fingers[1].clientY) / 2 };
-        if (e.type === 'touchstart') pointers.forEach(updatePointerUpData); // the first finger stops stirring
-        else if (twoFingers) draw3d.turn(middle.x - twoFingers.x, middle.y - twoFingers.y);
+        if (e.type === 'touchstart' || !twoFingers) {
+            pointers.forEach(updatePointerUpData); // the first finger stops stirring
+            twoFingers = middle;
+            resting = true;
+            return;
+        }
+        if (resting && Math.hypot(middle.x - twoFingers.x, middle.y - twoFingers.y) < DRAW_START_DISTANCE) return;
+        resting = false;
+        draw3d.turn(middle.x - twoFingers.x, middle.y - twoFingers.y);
         twoFingers = middle;
     };
     for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
@@ -8140,7 +8148,7 @@ function twoFingerTap(time) {
     lastTwoFingerTap = second ? -Infinity : time;
     if (navigator.vibrate) navigator.vibrate(second ? [100, 50, 100] : 50);
     if (!second) return;
-    if (draw3dDrawing()) {
+    if (draw3dTurns()) {
         draw3d.undo();
         return;
     }

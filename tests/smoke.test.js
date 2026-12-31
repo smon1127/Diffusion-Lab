@@ -222,17 +222,23 @@ test('new UI: Draw and Spin are a row above the dock, two fingers turn', async (
     await page.locator('[data-dock="layers"]').click();
     const box = page.locator('.next-sheet[data-sheet="layers"] [data-layer="draw3d"] input[type="checkbox"]');
     await box.check();
+    assert.equal(await tools.isVisible(), false, 'no Draw and Spin with a menu open');
+    await page.locator('[data-dock="layers"]').click(); // closed
     assert.equal(await tools.isVisible(), true);
     assert.equal(await tools.locator('button').count(), 2);
-    const sheet = await page.locator('.next-sheet[data-sheet="layers"]').boundingBox();
-    assert.ok(sheet.y + sheet.height <= (await tools.boundingBox()).y, 'the sheet ends above the row');
-    assert.equal(await page.locator('.next-sheet[data-sheet="layers"] #animationIntervalValue').count(), 1, 'animation is in Layers');
+    for (const name of ['layers', 'prompt', 'start', 'settings']) {
+        await page.locator(`[data-dock="${name}"]`).click();
+        assert.equal(await tools.isVisible(), false, `no Draw and Spin over ${name}`);
+    }
     await page.locator('[data-dock="layers"]').click();
+    assert.equal(await page.locator('.next-sheet[data-sheet="layers"] #animationIntervalValue').count(), 1, 'animation is in Layers');
+    await page.locator('[data-dock="layers"]').click(); // an open menu swallows touches on the picture
     const touch = await page.context().newCDPSession(page);
     const fingers = (type, x) => touch.send('Input.dispatchTouchEvent', {
         type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 200, id: 1 }, { x: x + 80, y: 200, id: 2 }]
     });
-    const before = await page.evaluate(() => draw3d.rotation[0]);
+    // Spin off: on a slow renderer it can undo the turn before it's read
+    const before = await page.evaluate(() => { draw3d.setSpin(false); return draw3d.rotation[0]; });
     await fingers('touchStart', 100);
     for (const x of [130, 160, 190]) await fingers('touchMove', x);
     await fingers('touchEnd');
@@ -240,6 +246,7 @@ test('new UI: Draw and Spin are a row above the dock, two fingers turn', async (
     assert.equal(await page.evaluate(() => draw3d.strokes), 0, 'and draw nothing');
     await page.locator('[data-dock="layers"]').click();
     await box.uncheck();
+    await page.locator('[data-dock="layers"]').click();
     assert.equal(await tools.isVisible(), false);
     assert.deepEqual(errors, []);
 });
@@ -272,5 +279,53 @@ test('dragging a layer moves it under the pointer and saves the order', async ()
     await page.reload();
     await settle();
     assert.deepEqual(await order(), after);
+    assert.deepEqual(errors, []);
+});
+
+test('two-finger double tap undoes a 3D stroke, with Draw on or off', async () => {
+    await page.goto(url + '?ui=next');
+    await settle();
+    await page.evaluate(() => {
+        for (const [id, on] of [['fluid', false], ['draw', false], ['draw3d', true]]) {
+            setCameraLayerChecked(id, on);
+            setCameraLayer(id, on);
+        }
+        sheets.close();
+    });
+    await settle();
+    const touch = await page.context().newCDPSession(page);
+    const send = (type, points) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    const stroke = async x => {
+        await send('touchStart', [[x, 200]]);
+        for (const y of [240, 280, 320]) await send('touchMove', [[x, y]]);
+        await send('touchEnd', []);
+    };
+    // Sent from inside the page: round trips to a software renderer would make a tap too long.
+    // The fingers move a little, as real ones do.
+    const tap = () => page.evaluate(() => {
+        const fingers = shift => [100, 200].map((x, identifier) =>
+            new Touch({ identifier, target: document.body, clientX: x + shift, clientY: 500 + shift }));
+        const fire = (type, touches, changedTouches = touches) => document.body.dispatchEvent(
+            new TouchEvent(type, { bubbles: true, cancelable: true, touches, targetTouches: touches, changedTouches }));
+        fire('touchstart', fingers(0));
+        fire('touchmove', fingers(3));
+        fire('touchend', [], fingers(3));
+    });
+    const strokes = () => page.evaluate(() => draw3d.strokes);
+    await stroke(80);
+    await stroke(300);
+    await stroke(200);
+    assert.equal(await strokes(), 3);
+    const rotation = await page.evaluate(() => draw3d.rotation);
+    await tap();
+    await tap();
+    assert.equal(await strokes(), 2);
+    assert.deepEqual(await page.evaluate(() => draw3d.rotation), rotation, 'a tap does not turn the shape');
+    await page.waitForTimeout(600);
+    await page.evaluate(() => toggleDraw3d('draw'));
+    await tap();
+    await tap();
+    assert.equal(await strokes(), 1, 'with Draw off too');
+    await page.evaluate(() => toggleDraw3d('draw'));
     assert.deepEqual(errors, []);
 });

@@ -1,9 +1,4 @@
 /* The new UI (?ui=next). Everything is scoped, so without the flag nothing changes. */
-/* sheets end above the dock, and above the tool row when it shows */
-.ui-next.next-has-tools {
-    --above-dock: 140px;
-}
-
 .ui-next .next-dock {
     position: fixed;
     z-index: 1003;
@@ -86,7 +81,7 @@
     z-index: 1002;
     left: 8px;
     right: 8px;
-    bottom: max(calc(var(--above-dock, 80px) + env(safe-area-inset-bottom, 0px)), calc(var(--keyboard, 0px) + 8px));
+    bottom: max(calc(80px + env(safe-area-inset-bottom, 0px)), calc(var(--keyboard, 0px) + 8px));
     height: 50vh;
     height: 50dvh;
     display: flex;
@@ -209,7 +204,7 @@
         right: auto;
         width: 360px;
         top: 20px;
-        bottom: calc(var(--above-dock, 80px) + 12px);
+        bottom: 92px;
         height: auto;
     }
 }

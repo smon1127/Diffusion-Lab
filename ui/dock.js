@@ -62,10 +62,13 @@ if (nextUi) (() => {
     document.body.appendChild(dock);
     mark();
 
-    // Draw 3D's buttons move from its layer row to a row above the dock while it is on
+    // Draw 3D's buttons move from its layer row to a row above the dock, shown while it is on
     const tools = document.querySelector('.draw3d-tools');
     document.body.appendChild(tools);
-    const followLayer = () => document.documentElement.classList.toggle('next-has-tools', cameraLayerOn('draw3d'));
+    // ...and only with the menus closed
+    const followLayer = () => document.documentElement.classList.toggle('next-has-tools',
+        cameraLayerOn('draw3d') && !sheets.current);
+    sheets.onChange(followLayer);
     document.addEventListener('layerschange', followLayer);
     followLayer();
 
