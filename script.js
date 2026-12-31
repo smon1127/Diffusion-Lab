@@ -7619,7 +7619,8 @@ function showLayerControls(id, show) {
     const controls = document.getElementById(id);
     if (!controls) return;
     const list = document.getElementById('cameraLayersList');
-    const scroller = document.getElementById('panelContent');
+    // the new UI (?ui=next) has the list in a sheet
+    const scroller = list.closest('.next-sheet-body') || document.getElementById('panelContent');
     const before = list.getBoundingClientRect().top;
     controls.style.display = show ? 'block' : 'none';
     const moved = list.getBoundingClientRect().top - before;

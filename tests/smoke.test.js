@@ -156,3 +156,30 @@ test('settings survive a reload', async () => {
     assert.deepEqual(await read(), saved);
     assert.deepEqual(errors, []);
 });
+
+test('new UI (?ui=next): dock, Layers sheet and a tap that only closes it', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(url);
+    await settle();
+    assert.equal(await page.locator('.next-dock').count(), 0, 'no dock without the flag');
+    await page.goto(url + '?ui=next');
+    await settle();
+    const sheet = page.locator('.next-sheet');
+    assert.equal(await page.locator('#controlPanel').isVisible(), false);
+    await page.locator('[data-dock="layers"]').click();
+    assert.equal(await sheet.isVisible(), true);
+    const before = await layerOn('color');
+    await sheet.locator('[data-layer="color"] input[type="checkbox"]').click();
+    assert.equal(await layerOn('color'), !before);
+    await page.mouse.move(200, 150);
+    await page.mouse.down();
+    assert.equal(await page.evaluate(() => pointers.some(p => p.down)), false, 'no splat');
+    await page.mouse.up();
+    assert.equal(await sheet.isVisible(), false);
+    await page.locator('[data-dock="settings"]').click();
+    await page.locator('#debugToggle').waitFor({ state: 'visible' });
+    assert.ok(await page.evaluate(() => document.getElementById('settingsContent').classList.contains('expanded')));
+    await page.locator('[data-dock="settings"]').click();
+    assert.equal(await page.locator('#controlPanel').isVisible(), false);
+    assert.deepEqual(errors, []);
+});
