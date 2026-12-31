@@ -7981,9 +7981,6 @@ function toggleDraw3d(name) {
 }
 
 function initDraw3dInput() {
-    const smooth = document.getElementById('draw3dSmooth');
-    smooth.addEventListener('input', () => { config.DRAW3D_SMOOTH = Number(smooth.value); });
-    smooth.addEventListener('change', saveConfig);
     let pointer = null; // the pointerId of the drag in progress
     let turning = null; // where it last was, for a right-drag
     let panning = false; // that drag moves the shape instead (middle, or Shift+right)
@@ -8356,12 +8353,21 @@ function initBrushSizeSlider() {
     const rainbow = document.createElement('label');
     rainbow.className = 'rainbow-row';
     rainbow.innerHTML = '<input type="checkbox" id="draw3dRainbow"> Rainbow 3D shape';
-    picker.insertBefore(rainbow, row);
+    picker.insertBefore(rainbow, picker.querySelector('.clr-swatches')); // below Size
     rainbow.querySelector('input').addEventListener('change', e => {
         config.DRAW3D_RAINBOW = e.target.checked;
         showDrawPaint();
         saveConfig();
     });
+    const smooth = document.createElement('label');
+    smooth.className = 'smooth-row';
+    smooth.innerHTML = 'Smooth <input type="range" id="draw3dSmooth" min="0" max="100" step="1"> <output id="draw3dSmoothValue"></output>';
+    picker.insertBefore(smooth, rainbow);
+    smooth.querySelector('input').addEventListener('input', e => {
+        config.DRAW3D_SMOOTH = e.target.value / 100;
+        showDrawPaint();
+    });
+    smooth.querySelector('input').addEventListener('change', saveConfig);
     // before Coloris opens and places the picker, so it has its full height
     input.addEventListener('click', () => {
         picker.classList.add('draw-picker');
@@ -8381,10 +8387,13 @@ function showBrushSize() {
     document.getElementById('brushSizeValue').textContent = Math.round(config.DRAW_SIZE);
 }
 
-// Draw 3D's swatch and Smooth slider, and the picker's Rainbow box
+// Draw 3D's swatch, and the picker's Smooth slider and Rainbow box
 function showDrawPaint() {
     const slider = document.getElementById('draw3dSmooth');
-    if (slider) slider.value = config.DRAW3D_SMOOTH;
+    if (slider) {
+        slider.value = Math.round(config.DRAW3D_SMOOTH * 100);
+        document.getElementById('draw3dSmoothValue').textContent = slider.value;
+    }
     const swatch = document.getElementById('draw3dColor');
     if (swatch) swatch.style.background = config.DRAW3D_RAINBOW ? '' : config.DRAW_COLOR; // '': the CSS rainbow
     const box = document.getElementById('draw3dRainbow');

@@ -501,16 +501,18 @@ test('Draw 3D: the Smooth slider rounds the shape and is remembered', async () =
     };
     await page.evaluate(() => { config.DRAW3D_RAINBOW = false; }); // still colors, to compare
     const sharp = await picture();
-    const slider = page.locator('body > .draw3d-tools #draw3dSmooth');
+    await page.evaluate(() => openDrawColorPicker());
+    const slider = page.locator('#clr-picker #draw3dSmooth');
     assert.equal(await slider.isVisible(), true);
-    await slider.fill('1');
+    await slider.fill('100');
     assert.notEqual(await picture(), sharp);
     assert.ok(await painted() > 0, 'thin lines survive');
     await slider.fill('0');
     assert.equal(await picture(), sharp, 'and back');
-    await slider.fill('0.5');
+    await slider.fill('50');
     await page.reload();
     await settle();
-    assert.equal(await slider.inputValue(), '0.5');
+    assert.equal(await slider.inputValue(), '50');
+    assert.equal(await page.evaluate(() => config.DRAW3D_SMOOTH), 0.5);
     assert.deepEqual(errors, []);
 });
