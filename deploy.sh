@@ -16,7 +16,7 @@
 # unreachable from the web. Files listed in OBSOLETE are deleted from the server.
 set -euo pipefail
 
-FILES=(index.html script.js layers/draw3d.js prompt-presets.js coloris.min.js coloris.min.css favicon.ico diffusion_lab_teaser.mp4 models/selfie_segmenter.tflite api/runpod.php api/.secrets/.htaccess)
+FILES=(index.html script.js layers/draw3d.js prompt-presets.js coloris.min.js coloris.min.css favicon.ico diffusion_lab_teaser.mp4 models/selfie_segmenter.tflite api/runpod.php api/.secrets/.htaccess .htaccess)
 SITE_URL="https://diffusionlab.de"
 SECRETS_DIR="api/.secrets" # inside the web folder, blocked by its .htaccess
 # No longer part of the site (the Daydream backend): removed from the server on deploy
@@ -106,8 +106,17 @@ for file in "${FILES[@]}"; do
   ftp_curl --output "$backup/$file" "$base/$file" 2>/dev/null || echo "  (no live $file yet)"
 done
 
+# A web root .htaccess that isn't ours is left alone (curl 78: there is none yet)
+status=0
+ftp_curl --output "$work/live-htaccess" "$base/.htaccess" 2>/dev/null || status=$?
+if ! { [ "$status" -eq 78 ] || { [ "$status" -eq 0 ] && grep -qF "Managed by the Diffusion Lab deploy" "$work/live-htaccess"; }; }; then
+  echo "Keeping the server's .htaccess (not written by this deploy, or unreadable: curl $status)"
+  FILES=("${FILES[@]/#.htaccess}")
+fi
+
 echo "Uploading"
 for file in "${FILES[@]}"; do
+  [ -n "$file" ] || continue
   echo "  $file"
   ftp_curl --ftp-create-dirs --upload-file "$work/$file" "$base/$file"
 done

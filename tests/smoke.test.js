@@ -1,0 +1,158 @@
+// Smoke test for the web app: npm run smoke
+// Needs Chromium: npx playwright-core install chromium-headless-shell
+// Only files from this folder are loaded; every outside request is blocked.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { chromium } = require('playwright-core');
+const contract = require('./control-ids.json');
+
+const ROOT = path.resolve(__dirname, '..');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+let server, browser, page, url;
+const errors = [];
+
+before(async () => {
+    server = http.createServer((request, response) => {
+        const file = path.join(ROOT, new URL(request.url, 'http://x').pathname.replace(/\/$/, '/index.html'));
+        if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+            response.writeHead(404).end();
+            return;
+        }
+        response.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+        fs.createReadStream(file).pipe(response);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    url = `http://127.0.0.1:${server.address().port}/`;
+    // software WebGL, so it runs without a GPU
+    browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+    page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route(request => !request.href.startsWith(url), route => route.abort());
+});
+
+after(async () => {
+    await browser?.close();
+    server?.close();
+});
+
+// The page finishes restoring settings shortly after it loads
+const settle = () => page.waitForTimeout(1500);
+const layerBox = id => page.locator(`#cameraLayersList [data-layer="${id}"] input[type="checkbox"]`);
+const layerOn = id => page.evaluate(id => cameraLayerOn(id), id);
+// Visible pixels of the composited picture
+const painted = () => page.evaluate(async () => {
+    await new Promise(resolve => setTimeout(resolve, 500));
+    const { canvas, ctx } = layerOutput;
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let count = 0;
+    for (let i = 3; i < data.length; i += 64) if (data[i] > 200) count++;
+    return count;
+});
+
+async function drag(from, to, modifier) {
+    if (modifier) await page.keyboard.down(modifier);
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 5 });
+    await page.mouse.up();
+    if (modifier) await page.keyboard.up(modifier);
+}
+
+test('the page loads', async () => {
+    await page.goto(url);
+    await page.getByText('Fluid only').click();
+    await settle();
+    assert.equal(await layerOn('fluid'), true);
+    assert.deepEqual(errors, []);
+});
+
+test('the elements that remote control and saved settings use exist', async () => {
+    const ids = [...Object.values(contract.ids).flat(), ...contract.sliders.flatMap(name => [`${name}Fill`, `${name}Value`])];
+    const missing = await page.evaluate(ids => ids.filter(id => !document.getElementById(id)), [...new Set(ids)]);
+    assert.deepEqual(missing, []);
+    for (const id of contract.layers) assert.equal(await layerBox(id).count(), 1, `layer ${id}`);
+});
+
+test('layers toggle from the menu', async () => {
+    await page.locator('.panel-header').click();
+    await layerBox('fluid').uncheck();
+    assert.equal(await layerOn('fluid'), false);
+    assert.equal(await painted(), 0);
+    await layerBox('color').check();
+    assert.ok(await painted() > 0, 'the solid color fills the picture');
+    await layerBox('color').uncheck();
+    assert.equal(await painted(), 0);
+});
+
+test('Draw: a stroke and undo', async () => {
+    await layerBox('draw').check();
+    await page.evaluate(() => togglePanelVisibility()); // the menu is in the way
+    await drag([300, 300], [600, 400], 'Shift');
+    assert.ok(await painted() > 0);
+    await page.keyboard.press('Control+z');
+    assert.equal(await painted(), 0);
+    await page.evaluate(() => togglePanelVisibility());
+    await layerBox('draw').uncheck();
+});
+
+test('Draw 3D: a shape, a new piece and undo', async () => {
+    await layerBox('draw3d').check();
+    assert.ok(await painted() > 0, 'the starter shape shows');
+    await page.locator('#cameraLayersList [data-layer="draw3d"] .camera-layer-clear').click();
+    assert.equal(await painted(), 0);
+    await page.locator('#draw3dTool').selectOption('sketch');
+    await page.evaluate(() => togglePanelVisibility());
+    await drag([300, 300], [500, 350]);
+    const shape = await painted();
+    assert.ok(shape > 0);
+    await page.evaluate(() => draw3d.setTool('add'));
+    await drag([800, 200], [900, 300]);
+    assert.ok(await painted() > shape);
+    await page.keyboard.press('Control+z');
+    assert.equal(await painted(), shape);
+    await page.evaluate(() => togglePanelVisibility());
+});
+
+test('TouchOSC switches and clears Telegram', async () => {
+    const send = (action, value) => page.evaluate(message => handleOSCMessage(message), { type: 'osc_message', action, value });
+    const receive = () => page.evaluate(() => config.TELEGRAM_RECEIVE);
+    await send('toggleTelegramReceive', false);
+    await send('toggleTelegramReceive', false);
+    assert.equal(await receive(), false);
+    await send('toggleTelegramReceive', true);
+    assert.equal(await receive(), true);
+    await send('clearTelegramWaitlist', 1);
+    await page.getByText('Clearing waitlist').waitFor();
+});
+
+test('a saved layer list from before Draw 3D gets it on top', async () => {
+    await page.evaluate(() => saveToLocalStorage(STORAGE_KEYS.CAMERA_LAYERS,
+        cameraSegmentation.layers.filter(layer => layer.id !== 'draw3d')));
+    await page.reload();
+    await settle();
+    assert.equal(await page.evaluate(() => cameraSegmentation.layers[0].id), 'draw3d');
+});
+
+test('settings survive a reload', async () => {
+    await page.evaluate(() => {
+        updateSliderValue('density', 0.75);
+        toggleBloom();
+        setPrompt('smoke test prompt');
+        savePrompts();
+    });
+    const read = () => page.evaluate(() => ({
+        density: document.getElementById('densityValue').value,
+        bloom: config.BLOOM,
+        bloomToggle: document.getElementById('bloomToggle').classList.contains('active'),
+        prompt: document.getElementById('promptInput').value,
+        layers: cameraSegmentation.layers.filter(layer => layer.on).map(layer => layer.id)
+    }));
+    const saved = await read();
+    await page.reload();
+    await settle();
+    assert.deepEqual(await read(), saved);
+    assert.deepEqual(errors, []);
+});
