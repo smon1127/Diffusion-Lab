@@ -6,6 +6,10 @@
 // mask, turned into a signed distance field and stored as one texture layer. The view
 // spans the window's longer side over [-1, 1] at depth 0, so every point of the screen
 // is inside the field and strokes land under the finger at any aspect ratio.
+//
+// The shape can be moved and zoomed on screen: the view shows object point u at
+// shift + zoom * u. Each piece's field is placed (win: center, size) over what the screen
+// showed when it was drawn, so drawing works anywhere at any position and zoom.
 const draw3d = (() => {
     const FIELD = 256;          // distance field resolution
     const MAX_SIDE = 512;       // rendered canvas, longer side in px
@@ -17,6 +21,9 @@ const draw3d = (() => {
     const SPIN_SPEED = 0.5;     // radians per second
     const SPIN_RESUME_MS = 1000; // spinning waits this long after the last touch
     const SAME_PLANE = 0.02;    // strokes this close in depth, seen from the same angle, are one piece
+    const MIN_ZOOM = 0.3, MAX_ZOOM = 4;
+    const SMOOTH_RADIUS = 8;    // field px at full Smooth; much more would erase thin lines
+    const BLEND = 0.08, SMOOTH_BLEND = 0.3; // how far pieces melt into each other, plus this at full Smooth
 
     const VERTEX = `#version 300 es
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`;
@@ -33,11 +40,14 @@ uniform vec2 rot;
 uniform vec2 res;
 uniform vec4 tint[8]; // each piece's color and opacity
 uniform vec3 lamp;
-uniform float rainbow,power,ambient,view;
+uniform float rainbow,power,ambient,view,zoom,blend;
+uniform vec2 shift;
+uniform vec3 win[8]; // each field's center and size
 out vec4 col;
 float shape(vec2 p,int i){
-  vec2 c=clamp(p,-.99,.99);
-  return texture(sdf,vec3(vec2(c.x,-c.y)*.5+.5,float(i))).r+length(p-c);
+  vec2 q=(p-win[i].xy)/win[i].z;
+  vec2 c=clamp(q,-.99,.99);
+  return (texture(sdf,vec3(vec2(c.x,-c.y)*.5+.5,float(i))).r+length(q-c))*win[i].z;
 }
 float piece(vec3 p,int i){
   p.z-=info[i].x;
@@ -52,8 +62,8 @@ float map(vec3 p){
   float d=9.;
   for(int i=0;i<count;i++){
     float e=piece(p*M[i],i);
-    float h=clamp(.5+.5*(d-e)/.08,0.,1.);
-    d=mix(d,e,h)-.08*h*(1.-h);
+    float h=clamp(.5+.5*(d-e)/blend,0.,1.);
+    d=mix(d,e,h)-blend*h*(1.-h);
   }
   return d;
 }
@@ -63,9 +73,9 @@ vec4 paint(vec3 p){
   float d=9.;
   for(int i=0;i<count;i++){
     float e=piece(p*M[i],i);
-    float h=clamp(.5+.5*(d-e)/.08,0.,1.);
+    float h=clamp(.5+.5*(d-e)/blend,0.,1.);
     c=mix(c,tint[i],h);
-    d=mix(d,e,h)-.08*h*(1.-h);
+    d=mix(d,e,h)-blend*h*(1.-h);
   }
   return c;
 }
@@ -74,7 +84,7 @@ mat3 turn(vec2 a){
   return mat3(c,0,-s,0,1,0,s,0,c)*mat3(1,0,0,0,C,S,0,-S,C);
 }
 void main(){
-  vec2 uv=(gl_FragCoord.xy*2.-res)/max(res.x,res.y)*view;
+  vec2 uv=((gl_FragCoord.xy*2.-res)/max(res.x,res.y)*view-shift)/zoom;
   mat3 m=turn(rot);
   vec3 ro=m*vec3(0,0,3.2),rd=m*normalize(vec3(uv,-2.4));
   col=vec4(0); // a miss is transparent
@@ -114,7 +124,10 @@ void main(){
     let brush = '#ffffff';      // the brush color shared with Draw, #rrggbb or #rrggbbaa
     let rainbow = true;         // moving colors over the whole shape, instead of the strokes' own
     let rotation = [0.5, -0.25];
-    let pieces = [];            // {lines, field, matrix, depth, axis, color}; lines are mask points
+    let smooth = 0;             // 0 to 1
+    let zoom = 1;
+    let shift = [0, 0];         // of the shape on screen, in screen uv
+    let pieces = [];            // {lines, raw, field, matrix, depth, axis, color, shift, win}; lines are mask points
     let history = [];           // the piece each stroke went into, for undo
     let example = true;         // still showing the starter heart
     let pending = null;         // stroke in progress, in window pixels
@@ -194,6 +207,27 @@ void main(){
         return result;
     }
 
+    // The field averaged over a square around each point (rows, then columns), which rounds
+    // off wobbles and corners
+    function blur(source) {
+        const radius = Math.round(smooth * SMOOTH_RADIUS);
+        if (!radius) return source;
+        const pass = (from, step, across) => {
+            const to = new Float32Array(from.length);
+            for (let line = 0; line < FIELD; line++) {
+                const at = i => from[line * across + Math.max(0, Math.min(FIELD - 1, i)) * step];
+                let sum = 0;
+                for (let i = -radius; i <= radius; i++) sum += at(i);
+                for (let i = 0; i < FIELD; i++) {
+                    to[line * across + i * step] = sum / (2 * radius + 1);
+                    sum += at(i + radius + 1) - at(i - radius);
+                }
+            }
+            return to;
+        };
+        return pass(pass(source, 1, FIELD), FIELD, 1);
+    }
+
     // The rotation as a column-major mat3, matching turn() in the shader
     const basis = ([y, x]) => {
         const c = Math.cos(y), s = Math.sin(y), C = Math.cos(x), S = Math.sin(x);
@@ -208,6 +242,7 @@ void main(){
         pieces.forEach((p, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, FIELD, FIELD, 1, gl.RED, gl.FLOAT, p.field));
         gl.uniformMatrix3fv(uniforms.M, false, pieces.flatMap(p => p.matrix));
         gl.uniform2fv(uniforms.info, pieces.flatMap(p => [p.depth, p.axis]));
+        gl.uniform3fv(uniforms.win, pieces.flatMap(p => p.win));
         uploadColors();
     }
 
@@ -222,8 +257,10 @@ void main(){
     // A piece's distance field and spin axis, after its lines changed
     function bake(piece) {
         const points = piece.lines.flat();
-        piece.field = field(piece.lines);
-        piece.axis = points.reduce((sum, p) => sum + p[0] / 256 - 1, 0) / points.length;
+        piece.raw = field(piece.lines);
+        piece.field = blur(piece.raw);
+        const [x, , size] = piece.win;
+        piece.axis = x + size * points.reduce((sum, p) => sum + p[0] / 256 - 1, 0) / points.length;
         return piece;
     }
 
@@ -234,10 +271,12 @@ void main(){
             const m = k.matrix;
             const q = [0, 1, 2].map(i => p[0] * m[i * 3] + p[1] * m[i * 3 + 1] + p[2] * m[i * 3 + 2]);
             q[2] -= k.depth;
-            const at = (x, y) => {
+            const at = (px, py) => {
+                const [wx, wy, size] = k.win;
+                const x = (px - wx) / size, y = (py - wy) / size;
                 const cx = Math.max(-0.99, Math.min(0.99, x)), cy = Math.max(-0.99, Math.min(0.99, y));
                 const index = Math.floor((1 - cy) / 2 * FIELD) * FIELD + Math.floor((cx + 1) / 2 * FIELD);
-                return k.field[index] + Math.hypot(x - cx, y - cy);
+                return (k.field[index] + Math.hypot(x - cx, y - cy)) * size;
             };
             let e;
             if (mode === 0) e = Math.hypot(Math.max(at(q[0], q[1]) + THICKNESS, 0), q[2]) - THICKNESS;
@@ -261,11 +300,12 @@ void main(){
     const toMask = ([x, y]) => [(x + 1) * 256, (1 - y) * 256];
 
     // A stroke lands on the surface under its first point, facing the viewer (on empty
-    // space, on the middle plane). Strokes in the same plane seen from the same angle join
-    // and color into one piece, so a shape can take many lines. False when there's no room.
-    function addLine(line) {
+    // space, on the middle plane). Strokes in the same plane seen from the same view and in
+    // the same color join into one piece. False when there's no room for more.
+    function addLine(screenLine) {
         const matrix = basis(rotation);
         const color = rainbow ? null : brush;
+        const line = screenLine.map(([a, b]) => [(a - shift[0]) / zoom, (b - shift[1]) / zoom]);
         const [x, y] = line[0];
         const world = v => [0, 1, 2].map(i => matrix[i] * v[0] + matrix[3 + i] * v[1] + matrix[6 + i] * v[2]);
         const length = Math.hypot(x, y, 2.4), origin = [0, 0, 3.2], direction = [x / length, y / length, -2.4 / length];
@@ -278,17 +318,26 @@ void main(){
             }
             far += d * 0.7;
         }
-        // the closest in depth of the pieces drawn from this angle
+        // screen uv to object units in the plane at a depth
+        const scale = z => (3.2 - z) / 2.4;
+        const toField = ({ win: [wx, wy, size], depth: z }) =>
+            line.map(([a, b]) => toMask([(a * scale(z) - wx) / size, (b * scale(z) - wy) / size]));
+        const sameView = p => p.win[2] === 1 / zoom && p.shift[0] === shift[0] && p.shift[1] === shift[1];
+        // the closest in depth of the pieces drawn from this angle, this view's first
         const distanceTo = p => Math.abs(p.depth - depth);
-        let piece = pieces.filter(p => p.color === color && p.matrix.every((v, i) => v === matrix[i])).sort((a, b) => distanceTo(a) - distanceTo(b))[0];
-        // a new plane gets its own piece while there's room, then joins the closest one
-        if (!piece || (distanceTo(piece) >= SAME_PLANE && pieces.length < MAX_PIECES)) {
+        let piece = pieces.filter(p => p.color === color && p.matrix.every((v, i) => v === matrix[i]))
+            .sort((a, b) => sameView(b) - sameView(a) || distanceTo(a) - distanceTo(b))[0];
+        // a new plane or view gets its own piece while there's room, then joins the closest one
+        if (!piece || ((!sameView(piece) || distanceTo(piece) >= SAME_PLANE) && pieces.length < MAX_PIECES)) {
             if (pieces.length >= MAX_PIECES) return false;
-            piece = { lines: [], matrix, depth, color };
+            const center = shift.map(v => -v * scale(depth) / zoom);
+            piece = { lines: [], matrix, depth, color, shift: [...shift], win: [...center, 1 / zoom] };
             pieces.push(piece);
         }
-        const k = (3.2 - piece.depth) / 2.4;
-        piece.lines.push(line.map(([a, b]) => toMask([a * k, b * k])));
+        const points = toField(piece);
+        // another view's field may not reach here
+        if (!sameView(piece) && points.some(p => p.some(v => v < 0 || v > 512))) return false;
+        piece.lines.push(points);
         history.push(piece);
         bake(piece);
         upload();
@@ -325,7 +374,7 @@ void main(){
         }
         gl.useProgram(program);
         uniforms = {};
-        for (const name of ['t', 'thick', 'mode', 'rot', 'res', 'count', 'M', 'info', 'tint', 'lamp', 'rainbow', 'power', 'ambient', 'view']) {
+        for (const name of ['t', 'thick', 'mode', 'rot', 'res', 'count', 'M', 'info', 'tint', 'lamp', 'rainbow', 'power', 'ambient', 'view', 'zoom', 'shift', 'win', 'blend']) {
             uniforms[name] = gl.getUniformLocation(program, name);
         }
         gl.bindTexture(gl.TEXTURE_2D_ARRAY, gl.createTexture());
@@ -358,7 +407,7 @@ void main(){
         canvas.addEventListener('webglcontextrestored', () => {
             if (initProgram()) upload();
         });
-        if (example) pieces = [bake({ lines: [heart()], matrix: basis([0, 0]), depth: 0 })];
+        if (example) pieces = [bake({ lines: [heart()], matrix: basis([0, 0]), depth: 0, shift: [0, 0], win: [0, 0, 1] })];
         upload();
     }
 
@@ -387,6 +436,9 @@ void main(){
         gl.uniform1f(uniforms.rainbow, rainbow ? 1 : 0);
         gl.uniform2f(uniforms.rot, rotation[0], rotation[1]);
         gl.uniform2f(uniforms.res, width, height);
+        gl.uniform1f(uniforms.zoom, zoom);
+        gl.uniform1f(uniforms.blend, BLEND + smooth * SMOOTH_BLEND);
+        gl.uniform2f(uniforms.shift, shift[0], shift[1]);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         dirty = false;
         lastRender = now;
@@ -445,6 +497,28 @@ void main(){
         dirty = true;
     }
 
+    // Moves the shape on screen by a drag of dx, dy pixels, no further than a screen edge
+    function pan(dx, dy) {
+        const perPixel = 2 * VIEW / Math.max(window.innerWidth, window.innerHeight);
+        shift = [shift[0] + dx * perPixel, shift[1] - dy * perPixel].map(v => Math.max(-VIEW, Math.min(VIEW, v)));
+        lastTouch = performance.now();
+        dirty = true;
+    }
+
+    // Nearer (factor over 1) or farther
+    function scale(factor) {
+        zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * factor));
+        lastTouch = performance.now();
+        dirty = true;
+    }
+
+    function setSmooth(amount) {
+        if (amount === smooth) return;
+        smooth = amount;
+        for (const piece of pieces) piece.field = blur(piece.raw);
+        upload();
+    }
+
     function setDrawing(on) {
         drawing = on;
         pending = null;
@@ -483,15 +557,18 @@ void main(){
         history = [];
         pending = null;
         example = false;
+        zoom = 1;
+        shift = [0, 0];
         upload();
     }
 
     return {
-        composite, render, start, move, end, cancel, turn, setDrawing, setSpin, setMode, setPaint, undo, clear,
+        composite, render, start, move, end, cancel, turn, pan, scale, setDrawing, setSpin, setMode, setPaint, setSmooth, undo, clear,
         get colors() { return pieces.map(p => p.color || null); },
         get drawing() { return drawing; },
         get spin() { return spin; },
         get rotation() { return [...rotation]; },
+        get view() { return { zoom, shift: [...shift] }; },
         get strokes() { return history.length; },
         get renders() { return renders; }
     };

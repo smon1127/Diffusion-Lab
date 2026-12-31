@@ -150,6 +150,7 @@ const commonParams = {
     VIDEO_INPUT_SCALE: 1.0,       // Video input layer width, as a share of the screen width
     DRAW_COLOR: '#ffffff',       // Draw and Draw 3D: brush color, with opacity as #rrggbbaa
     DRAW3D_RAINBOW: true,        // Draw 3D: rainbow colors instead of the brush color
+    DRAW3D_SMOOTH: 0,            // Draw 3D: 0 to 1, rounds the shape and melts its pieces together
     DRAW_SIZE: 12,                // brush width, px
     // Layer settings
     CAMERA_REMOVE_BG: true,       // camera layer: Remove background
@@ -238,6 +239,7 @@ let cameraState = {
 // Declared up here because update() reads it and first runs while the script loads.
 const layerOutput = { canvas: null, ctx: null, pacing: { last: 0 }, direct: false };
 // The Draw layer (see drawDrawLayer and initDrawInput)
+const TWIST_ZOOM = 0.7;           // zoom per radian of a three-finger twist: a quarter turn is 3x
 const DRAW_START_DISTANCE = 8; // px two fingers move before it's a line rather than a tap
 const BRUSH_HOLD_MS = 300;     // two fingers held still this long: pinch sets the brush size
 const PICKER_HOLD_MS = 1000;   // two fingers, or Shift+click, held this long: the brush color picker
@@ -7765,6 +7767,7 @@ function drawLayer(ctx, id) {
         drawDrawLayer(ctx);
     } else if (id === 'draw3d') {
         draw3d.setPaint(config.DRAW_COLOR, config.DRAW3D_RAINBOW);
+            draw3d.setSmooth(config.DRAW3D_SMOOTH);
             draw3d.composite(ctx, aiLoading); // no animation while the AI loads
     } else if (id === 'color') {
         ctx.fillStyle = rgbToHex(config.BACK_COLOR.r, config.BACK_COLOR.g, config.BACK_COLOR.b);
@@ -7980,6 +7983,9 @@ function toggleDraw3d(name) {
 function initDraw3dInput() {
     let pointer = null; // the pointerId of the drag in progress
     let turning = null; // where it last was, for a right-drag
+    let panning = false; // that drag moves the shape instead (middle, or Shift+right)
+    let three = null; // the three fingers' last positions, moving and zooming
+    let threeUsed = false; // the rest of a three-finger touch doesn't turn or stir
     let twoFingers = null; // the point between them, while turning
     let resting = false; // not moved far yet: a tap must not turn the shape
     const claim = e => {
@@ -7994,11 +8000,13 @@ function initDraw3dInput() {
             pointer = null;
             return;
         }
-        const right = e.pointerType === 'mouse' && e.button === 2;
+        const mouse = e.pointerType === 'mouse';
+        const right = mouse && (e.button === 2 || e.button === 1);
         if (!right && (e.button !== 0 || e.shiftKey || !draw3d.drawing)) return;
         claim(e); // no mousedown, so no splat
         pointer = e.pointerId;
         turning = right ? at(e) : null;
+        panning = right && (e.button === 1 || e.shiftKey);
         if (!right) draw3d.start(at(e));
     }, true);
     window.addEventListener('pointermove', e => {
@@ -8008,7 +8016,7 @@ function initDraw3dInput() {
             draw3d.move(at(e));
             return;
         }
-        draw3d.turn(e.clientX - turning.x, e.clientY - turning.y);
+        draw3d[panning ? 'pan' : 'turn'](e.clientX - turning.x, e.clientY - turning.y);
         turning = at(e);
     }, true);
     const finish = keep => e => {
@@ -8024,16 +8032,62 @@ function initDraw3dInput() {
     window.addEventListener('contextmenu', e => {
         if (cameraLayerOn('draw3d') && isDrawTarget(e.target)) e.preventDefault();
     }, true);
-    // A trackpad's two-finger scroll turns it; with Shift or a pinch it sizes the brush
+    // A trackpad's two-finger scroll turns it; with Alt it zooms, with Shift or a pinch it
+    // sizes the brush
     window.addEventListener('wheel', e => {
+        if (e.altKey && !e.ctrlKey && cameraLayerOn('draw3d') && isDrawTarget(e.target)) {
+            claim(e);
+            draw3d.scale(Math.exp(-e.deltaY * 0.002));
+            return;
+        }
         if (e.ctrlKey || e.shiftKey || !cameraLayerOn('draw3d') || !isDrawTarget(e.target)) return;
         claim(e);
         draw3d.turn(-e.deltaX / 2, -e.deltaY / 2);
     }, { capture: true, passive: false });
 
+    // Three fingers: dragging moves the shape, twisting zooms (clockwise is nearer)
+    const moveAndZoom = fingers => {
+        const now = new Map(fingers.slice(0, 3).map(t => [t.identifier, { x: t.clientX, y: t.clientY }]));
+        const center = points => ({
+            x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
+            y: points.reduce((sum, p) => sum + p.y, 0) / points.length
+        });
+        if (three && [...now.keys()].every(id => three.has(id))) {
+            const from = center([...three.values()]), to = center([...now.values()]);
+            let twist = 0;
+            for (const [id, p] of now) {
+                const q = three.get(id);
+                const angle = Math.atan2(p.y - to.y, p.x - to.x) - Math.atan2(q.y - from.y, q.x - from.x);
+                twist += Math.atan2(Math.sin(angle), Math.cos(angle)) / 3; // the short way round
+            }
+            draw3d.pan(to.x - from.x, to.y - from.y);
+            draw3d.scale(Math.exp(twist * TWIST_ZOOM));
+        }
+        three = now;
+    };
+
     // The fluid reads touch events, so they are held back from it here
     const touch = e => {
         const fingers = Array.from(e.touches).filter(t => isDrawTarget(t.target));
+        if (!e.touches.length) threeUsed = false;
+        if (fingers.length >= 3 && cameraLayerOn('draw3d') && !threeUsed) {
+            threeUsed = true;
+            pointers.forEach(updatePointerUpData);
+            // the first two fingers may have begun a line, a tap or a resize on the Draw layer
+            if (drawing.touch) {
+                clearTimeout(drawing.touch.hold);
+                endBrushScale(drawing.touch);
+                drawing.stroke = null;
+                drawing.touch = null;
+            }
+        }
+        if (threeUsed) {
+            claim(e);
+            twoFingers = null;
+            if (fingers.length >= 3) moveAndZoom(fingers);
+            else three = null;
+            return;
+        }
         if (fingers.length === 1 && draw3dDrawing()) claim(e);
         // not under the color picker, which a two-finger hold opens
         if (fingers.length !== 2 || !draw3dTurns() || document.querySelector('.draw-picker-backdrop')) {
@@ -8053,10 +8107,12 @@ function initDraw3dInput() {
         draw3d.turn(middle.x - twoFingers.x, middle.y - twoFingers.y);
         twoFingers = middle;
     };
-    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
-        window.addEventListener(type, type.endsWith('move') || type.endsWith('start') ? touch : () => { twoFingers = null; },
-            { capture: true, passive: false });
-    }
+    const lift = e => {
+        twoFingers = three = null;
+        if (!e.touches.length) threeUsed = false;
+    };
+    for (const type of ['touchstart', 'touchmove']) window.addEventListener(type, touch, { capture: true, passive: false });
+    for (const type of ['touchend', 'touchcancel']) window.addEventListener(type, lift, true);
 }
 
 // The debug view's frame rates: the page's (animation frames), the composited picture's and
@@ -8297,12 +8353,21 @@ function initBrushSizeSlider() {
     const rainbow = document.createElement('label');
     rainbow.className = 'rainbow-row';
     rainbow.innerHTML = '<input type="checkbox" id="draw3dRainbow"> Rainbow 3D shape';
-    picker.insertBefore(rainbow, row);
+    picker.insertBefore(rainbow, picker.querySelector('.clr-swatches')); // below Size
     rainbow.querySelector('input').addEventListener('change', e => {
         config.DRAW3D_RAINBOW = e.target.checked;
         showDrawPaint();
         saveConfig();
     });
+    const smooth = document.createElement('label');
+    smooth.className = 'smooth-row';
+    smooth.innerHTML = 'Smooth <input type="range" id="draw3dSmooth" min="0" max="100" step="1"> <output id="draw3dSmoothValue"></output>';
+    picker.insertBefore(smooth, rainbow);
+    smooth.querySelector('input').addEventListener('input', e => {
+        config.DRAW3D_SMOOTH = e.target.value / 100;
+        showDrawPaint();
+    });
+    smooth.querySelector('input').addEventListener('change', saveConfig);
     // before Coloris opens and places the picker, so it has its full height
     input.addEventListener('click', () => {
         picker.classList.add('draw-picker');
@@ -8322,8 +8387,13 @@ function showBrushSize() {
     document.getElementById('brushSizeValue').textContent = Math.round(config.DRAW_SIZE);
 }
 
-// Draw 3D's swatch and the picker's Rainbow box
+// Draw 3D's swatch, and the picker's Smooth slider and Rainbow box
 function showDrawPaint() {
+    const slider = document.getElementById('draw3dSmooth');
+    if (slider) {
+        slider.value = Math.round(config.DRAW3D_SMOOTH * 100);
+        document.getElementById('draw3dSmoothValue').textContent = slider.value;
+    }
     const swatch = document.getElementById('draw3dColor');
     if (swatch) swatch.style.background = config.DRAW3D_RAINBOW ? '' : config.DRAW_COLOR; // '': the CSS rainbow
     const box = document.getElementById('draw3dRainbow');
@@ -10636,6 +10706,7 @@ function resetValues() {
         config.BACK_COLOR = { r: 0, g: 0, b: 0 }; // Default black background
         config.DRAW_COLOR = '#ffffff';
         config.DRAW3D_RAINBOW = true;
+        config.DRAW3D_SMOOTH = 0;
         config.DRAW_SIZE = 12;
         
         // Restore telegram settings
