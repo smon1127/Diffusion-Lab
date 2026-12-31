@@ -116,6 +116,26 @@ test('Draw 3D: a shape, a new piece and undo', async () => {
     await page.evaluate(() => togglePanelVisibility());
 });
 
+test('TouchOSC switches and clears Telegram', async () => {
+    const send = (action, value) => page.evaluate(message => handleOSCMessage(message), { type: 'osc_message', action, value });
+    const receive = () => page.evaluate(() => config.TELEGRAM_RECEIVE);
+    await send('toggleTelegramReceive', false);
+    await send('toggleTelegramReceive', false);
+    assert.equal(await receive(), false);
+    await send('toggleTelegramReceive', true);
+    assert.equal(await receive(), true);
+    await send('clearTelegramWaitlist', 1);
+    await page.getByText('Clearing waitlist').waitFor();
+});
+
+test('a saved layer list from before Draw 3D gets it on top', async () => {
+    await page.evaluate(() => saveToLocalStorage(STORAGE_KEYS.CAMERA_LAYERS,
+        cameraSegmentation.layers.filter(layer => layer.id !== 'draw3d')));
+    await page.reload();
+    await settle();
+    assert.equal(await page.evaluate(() => cameraSegmentation.layers[0].id), 'draw3d');
+});
+
 test('settings survive a reload', async () => {
     await page.evaluate(() => {
         updateSliderValue('density', 0.75);

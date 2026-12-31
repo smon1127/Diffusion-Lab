@@ -250,10 +250,10 @@ let cameraSegmentation = {
     // Layers, top to bottom; the camera is the cut-out person. With only the camera on,
     // the background is transparent. Order and checks are saved (STORAGE_KEYS.CAMERA_LAYERS)
     layers: [
+        { id: 'draw3d', on: false }, // 3D strokes (layers/draw3d.js), on top so the camera can't hide them
         { id: 'camera', on: true },
         { id: 'media', on: false },  // the image / video chosen for it (kept in IndexedDB)
         { id: 'draw', on: false },
-        { id: 'draw3d', on: false }, // 3D strokes (layers/draw3d.js)
         { id: 'video', on: false },  // a video device, e.g. an NDI or OBS virtual camera
         { id: 'audio', on: false },  // off by default: it asks for the microphone
         { id: 'fluid', on: true },
@@ -11286,6 +11286,12 @@ function updateUIFromConfig(parameter, value) {
 }
 
 function executeOSCAction(action, value) {
+    // A switch, not a button: it sets the state, so off counts too
+    if (action === 'toggleTelegramReceive') {
+        if (Boolean(value) !== (config.TELEGRAM_RECEIVE !== false)) toggleTelegramReceive();
+        return;
+    }
+
     // Only execute on button press (value > 0)
     if (value <= 0) return;
     
@@ -11301,6 +11307,9 @@ function executeOSCAction(action, value) {
             break;
         case 'toggleMedia':
             toggleLayer('media');
+            break;
+        case 'clearTelegramWaitlist':
+            clearTelegramWaitlist();
             break;
         case 'resetValues':
             resetValues();

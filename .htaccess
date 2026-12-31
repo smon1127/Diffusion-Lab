@@ -1,0 +1,8 @@
+# Managed by the Diffusion Lab deploy
+# Browsers check for a new version before reusing the page, scripts and styles, so a deploy
+# shows up at once. Unchanged files are answered with "304 Not Modified", not sent again.
+<IfModule mod_headers.c>
+    <FilesMatch "\.(html|js|css)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>

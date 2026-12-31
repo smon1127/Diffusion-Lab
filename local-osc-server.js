@@ -163,7 +163,7 @@ class FluidOSCServer {
             
             // Audio
             '/audio/reactivity': { param: 'AUDIO_REACTIVITY', min: 0.1, max: 3.0, type: 'slider' },
-            '/audio/delay': { param: 'AUDIO_DELAY', min: 0, max: 1, type: 'slider' },
+            '/audio/delay': { param: 'AUDIO_DELAY', min: 0, max: 500, type: 'slider' },
             '/audio/opacity': { param: 'AUDIO_OPACITY', min: 0, max: 1, type: 'slider' },
             '/audio/colorful': { param: 'AUDIO_COLORFUL', min: 0, max: 1, type: 'slider' },
             '/audio/edge_softness': { param: 'AUDIO_EDGE_SOFTNESS', min: 0, max: 1, type: 'slider' },
