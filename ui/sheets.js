@@ -44,10 +44,8 @@ const sheets = (() => {
         return sheet;
     }
 
-    // name: a sheet made with create(), or 'classic' for the old panel
     function open(name) {
         document.querySelectorAll('.next-sheet').forEach(s => s.classList.toggle('open', s.dataset.sheet === name));
-        document.documentElement.classList.toggle('next-classic', name === 'classic');
         changed(name);
     }
 

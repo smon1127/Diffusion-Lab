@@ -7593,6 +7593,7 @@ function syncLayers() {
     syncVideoInputLayer();
     syncAudioLayer();
     syncFluidLayer();
+    document.dispatchEvent(new Event('layerschange')); // the new UI's tool row follows
     layerOutput.direct = isFluidDirect();
     layerOutput.canvas.style.display = layerOutput.direct ? 'none' : 'block';
     // Composited, the fluid canvas stays on top, invisible, for the drawing input

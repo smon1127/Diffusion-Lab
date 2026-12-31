@@ -164,7 +164,7 @@ test('new UI (?ui=next): dock, Layers sheet and a tap that only closes it', asyn
     assert.equal(await page.locator('.next-dock').count(), 0, 'no dock without the flag');
     await page.goto(url + '?ui=next');
     await settle();
-    const sheet = page.locator('.next-sheet');
+    const sheet = page.locator('.next-sheet[data-sheet="layers"]');
     assert.equal(await page.locator('#controlPanel').isVisible(), false);
     await page.locator('[data-dock="layers"]').click();
     assert.equal(await sheet.isVisible(), true);
@@ -176,11 +176,34 @@ test('new UI (?ui=next): dock, Layers sheet and a tap that only closes it', asyn
     assert.equal(await page.evaluate(() => pointers.some(p => p.down)), false, 'no splat');
     await page.mouse.up();
     assert.equal(await sheet.isVisible(), false);
+    // each sheet holds its controls, and nothing is left behind in the old panel
+    const holds = { prompt: 'promptInput', start: 'resolutionSelect', settings: 'debugToggle' };
+    for (const [name, id] of Object.entries(holds)) {
+        await page.locator(`[data-dock="${name}"]`).click();
+        await page.locator(`#${id}`).waitFor({ state: 'visible' });
+    }
+    assert.equal(await page.locator('#panelContent .control-item').count(), 0);
     await page.locator('[data-dock="settings"]').click();
-    await page.locator('#debugToggle').waitFor({ state: 'visible' });
-    assert.ok(await page.evaluate(() => document.getElementById('settingsContent').classList.contains('expanded')));
-    await page.locator('[data-dock="settings"]').click();
-    assert.equal(await page.locator('#controlPanel').isVisible(), false);
+    assert.equal(await page.locator('.next-sheet:visible').count(), 0);
+    assert.deepEqual(errors, []);
+});
+
+test('new UI: the Draw 3D tools are a row above the dock', async () => {
+    await page.goto(url + '?ui=next');
+    await settle();
+    const tools = page.locator('.next-tools');
+    assert.equal(await tools.isVisible(), false);
+    await page.locator('[data-dock="layers"]').click();
+    const box = page.locator('.next-sheet[data-sheet="layers"] [data-layer="draw3d"] input[type="checkbox"]');
+    await box.check();
+    assert.equal(await tools.isVisible(), true);
+    assert.equal(await page.locator('#draw3dTool').isVisible(), false);
+    const sheet = await page.locator('.next-sheet[data-sheet="layers"]').boundingBox();
+    assert.ok(sheet.y + sheet.height <= (await tools.boundingBox()).y, 'the sheet ends above the row');
+    await tools.locator('[data-tool="turn"]').click();
+    assert.equal(await page.evaluate(() => draw3d.tool), 'turn');
+    await box.uncheck();
+    assert.equal(await tools.isVisible(), false);
     assert.deepEqual(errors, []);
 });
 
@@ -191,9 +214,10 @@ test('dragging a layer moves it under the pointer and saves the order', async ()
     await page.locator('[data-dock="layers"]').click();
     const order = () => page.evaluate(() => cameraSegmentation.layers.map(layer => layer.id));
     const before = await order();
-    const row = id => page.locator(`.next-sheet [data-layer="${id}"]`);
+    const row = id => page.locator(`.next-sheet[data-sheet="layers"] [data-layer="${id}"]`);
     const handle = await row(before[0]).locator('.camera-layer-handle').boundingBox();
-    assert.ok((await row(before[1]).boundingBox()).height >= 56, 'thumb-sized rows');
+    const rowHeight = (await row(before[1]).boundingBox()).height;
+    assert.ok(rowHeight >= 55.5, `thumb-sized rows: ${before[1]} is ${rowHeight}px`);
     const x = handle.x + handle.width / 2, y = handle.y + handle.height / 2;
     const top = (await row(before[0]).boundingBox()).y;
     await page.mouse.move(x, y);

@@ -1,4 +1,9 @@
 /* The new UI (?ui=next). Everything is scoped, so without the flag nothing changes. */
+/* sheets end above the dock, and above the tool row when it shows */
+.ui-next.next-has-tools {
+    --above-dock: 140px;
+}
+
 .ui-next .next-dock {
     position: fixed;
     z-index: 1003;
@@ -45,12 +50,55 @@
     display: none;
 }
 
+/* Draw 3D's tool row, above the dock */
+.next-tools {
+    display: none;
+}
+
+.ui-next.next-has-tools .next-tools {
+    position: fixed;
+    z-index: 1003;
+    left: 8px;
+    right: 8px;
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(40px);
+    -webkit-backdrop-filter: blur(40px);
+}
+
+.ui-next .next-tools button {
+    min-height: 44px;
+    border: none;
+    border-radius: 10px;
+    background: none;
+    color: var(--text-primary);
+    font-size: 13px;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.ui-next .next-tools button[aria-pressed="true"] {
+    background: var(--accent-color);
+    color: #fff;
+}
+
+/* the dropdown's job is done by the row */
+.ui-next .camera-layer-tool {
+    display: none;
+}
+
 .ui-next .next-sheet.open {
     position: fixed;
     z-index: 1002;
     left: 8px;
     right: 8px;
-    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+    bottom: max(calc(var(--above-dock, 80px) + env(safe-area-inset-bottom, 0px)), calc(var(--keyboard, 0px) + 8px));
     height: 50vh;
     height: 50dvh;
     display: flex;
@@ -96,17 +144,28 @@
     padding: 0 16px 16px;
 }
 
-/* The old panel only shows while a dock button has it open, above the dock */
+/* Everything the old panel held is in the sheets */
 .ui-next .control-panel {
     display: none !important;
 }
 
-.ui-next.next-classic .control-panel:not(.collapsed) {
-    display: flex !important;
-    bottom: calc(80px + env(safe-area-inset-bottom, 0px)) !important;
-    top: auto !important;
-    max-height: calc(100vh - 100px) !important;
-    max-height: calc(100dvh - 100px) !important;
+.ui-next .next-sheet-body #settingsContent {
+    margin-top: 0;
+}
+
+.ui-next .next-sheet-body .advanced-section:has(> #settingsContent) > .advanced-toggle {
+    display: none;
+}
+
+/* Start AI is the first thing in its sheet, and big */
+.ui-next .next-sheet[data-sheet="start"] .next-sheet-body > .control-item:first-child button:not(.stream-control-button) {
+    width: 100%;
+    min-height: 56px;
+    font-size: 16px;
+}
+
+.ui-next .next-sheet-body > .control-group:first-child > .group-title {
+    display: none;
 }
 
 /* Layer rows sized for a thumb */
@@ -137,18 +196,6 @@
     height: 40px;
 }
 
-.ui-next .next-sheet .camera-layer-tool {
-    height: 44px;
-    font-size: 15px;
-}
-
-/* The dock does the header's and the scroll button's job; the sheet has its own title */
-.ui-next .control-panel .panel-header,
-.ui-next .control-panel .scroll-button,
-.ui-next .next-sheet-body > .control-group:first-child > .group-title {
-    display: none;
-}
-
 /* The picture keeps the full width: no side panel takes room from it */
 .ui-next #fluidCanvas {
     width: 100% !important;
@@ -162,12 +209,19 @@
         bottom: 20px;
     }
 
+    .ui-next.next-has-tools .next-tools {
+        left: 20px;
+        right: auto;
+        width: 360px;
+        bottom: 92px;
+    }
+
     .ui-next .next-sheet.open {
         left: 20px;
         right: auto;
         width: 360px;
         top: 20px;
-        bottom: 92px;
+        bottom: calc(var(--above-dock, 80px) + 12px);
         height: auto;
     }
 }
