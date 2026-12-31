@@ -3213,9 +3213,27 @@
                 font-size: 13px;
             }
 
+            /* Dragging: the row is under the finger, the others slide out of its way */
+            .camera-layers.reordering .camera-layer {
+                transition: transform 0.18s ease;
+            }
+
             .camera-layer.dragging {
+                position: relative;
+                z-index: 2;
+                background: #10262b; /* opaque: it passes over the other rows */
                 border-color: var(--accent-color);
-                box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+                box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+            }
+
+            .camera-layers.reordering .camera-layer.dragging:not(.settling) {
+                transition: none; /* follows the finger directly */
+            }
+
+            @media (prefers-reduced-motion: reduce) {
+                .camera-layers.reordering .camera-layer {
+                    transition: none;
+                }
             }
 
             .camera-layer-handle {
@@ -3277,20 +3295,33 @@
                 color: var(--accent-color);
             }
 
-            /* Draw 3D's tool picker has its own line: the row is too narrow for it */
+            /* Draw 3D's buttons have their own line: the row is too narrow for it */
             .camera-layer[data-layer="draw3d"] {
                 flex-wrap: wrap;
             }
 
-            .camera-layer-tool {
+            .draw3d-tools {
                 order: 1;
                 flex: 1 0 100%;
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 6px;
+            }
+
+            .draw3d-tools button {
                 height: 28px;
                 border-radius: 4px;
                 border: 1px solid var(--border-color);
                 background: var(--control-bg);
                 color: var(--text-primary);
                 font-size: 12px;
+                cursor: pointer;
+                touch-action: manipulation;
+            }
+
+            .draw3d-tools button[aria-pressed="true"] {
+                background: var(--accent-color);
+                color: #fff;
             }
 
             /* Draw rows: the (i) sits right after the label, the buttons at the end */
@@ -3330,6 +3361,34 @@
 
             .clr-picker.draw-picker .brush-size-row {
                 display: flex;
+            }
+
+            .rainbow-row {
+                display: none;
+                width: 100%;
+                align-items: center;
+                gap: 8px;
+                padding: 4px 16px;
+                color: var(--text-primary);
+                font-size: 12px;
+            }
+
+            .clr-picker.draw-picker.paints-3d .rainbow-row {
+                display: flex;
+            }
+
+            .clr-picker.draw-picker.no-brush-size .brush-size-row {
+                display: none;
+            }
+
+            .camera-layer .draw3d-color {
+                width: 40px;
+                height: 24px;
+                padding: 0;
+                border: 1px solid var(--border-color);
+                border-radius: 4px;
+                cursor: pointer;
+                background: linear-gradient(90deg, #f33, #fd3, #3d6, #3bf, #a4f);
             }
 
             .brush-size-row input {
@@ -3435,6 +3494,7 @@
             ga('send', 'pageview');
         </script>
         <script async src="https://www.google-analytics.com/analytics.js"></script>
+        <link rel="stylesheet" href="ui/next.css">
     </head>
     <body>
         <!-- Welcome Overlay -->
@@ -3904,16 +3964,14 @@
                                 <span class="camera-layer-handle" title="Drag to reorder"><i class="fas fa-grip-vertical"></i></span>
                                 <label><input type="checkbox" onchange="setCameraLayer('draw3d', this.checked)"> Draw 3D</label>
                                 <div class="tooltip"><span class="info-icon">i</span>
-                                    <span class="tooltiptext">Draw 3D: pick a tool, then drag with one finger or the mouse. Sketch draws the shape, Turn rotates it, Add draws a new piece on it, Spin rotates by itself. Stir leaves the drag to the fluid. Undo: Ctrl+Z or two-finger double tap.</span>
+                                    <span class="tooltiptext">Draw 3D: with Draw on, drag with one finger or the mouse; a stroke on the shape sits on its surface. Off, the drag stirs the fluid. Turn: two-finger drag, right-drag or trackpad scroll. Spin pauses while you draw. Undo: two-finger double tap or Ctrl+Z. Color: the same brush color as Draw; hold two fingers still for a second, or Shift+click and hold. Rainbow is a box in the color picker.</span>
                                 </div>
-                                <select id="draw3dTool" class="camera-layer-tool" aria-label="Draw 3D tool" onchange="draw3d.setTool(this.value)">
-                                    <option value="stir">Stir</option>
-                                    <option value="sketch">Sketch</option>
-                                    <option value="turn">Turn</option>
-                                    <option value="add">Add</option>
-                                    <option value="spin">Spin</option>
-                                </select>
+                                <div class="draw3d-tools" role="toolbar" aria-label="Draw 3D">
+                                    <button type="button" data-draw3d="draw" aria-pressed="true" onclick="toggleDraw3d('draw')"><i class="fas fa-pen" aria-hidden="true"></i> Draw</button>
+                                    <button type="button" data-draw3d="spin" aria-pressed="false" onclick="toggleDraw3d('spin')"><i class="fas fa-rotate" aria-hidden="true"></i> Spin</button>
+                                </div>
                                 <button type="button" class="camera-layer-pick camera-layer-clear" title="Clear 3D shape" aria-label="Clear 3D shape" onclick="draw3d.clear()"><i class="fas fa-trash"></i></button>
+                                <button type="button" id="draw3dColor" class="camera-layer-pick draw3d-color" title="3D color" aria-label="3D color" onclick="openDrawColorPicker()"></button>
                             </li>
                             <li class="camera-layer" data-layer="video">
                                 <span class="camera-layer-handle" title="Drag to reorder"><i class="fas fa-grip-vertical"></i></span>
@@ -4925,7 +4983,9 @@
         <script src="coloris.min.js"></script>
         <script src="prompt-presets.js"></script>
         <script src="layers/draw3d.js"></script>
+        <script src="ui/sheets.js"></script>
         <script src="./script.js"></script>
+        <script src="ui/dock.js"></script>
         
         <script>
         // Mobile touch handling - prevent double-tap issues

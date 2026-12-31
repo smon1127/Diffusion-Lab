@@ -1,0 +1,210 @@
+/* The new UI (?ui=next). Everything is scoped, so without the flag nothing changes. */
+.ui-next .next-dock {
+    position: fixed;
+    z-index: 1003;
+    left: 8px;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    padding: 6px;
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(40px);
+    -webkit-backdrop-filter: blur(40px);
+}
+
+.ui-next .next-dock button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    min-height: 48px;
+    padding: 6px 2px;
+    border: none;
+    border-radius: 10px;
+    background: none;
+    color: var(--text-primary);
+    font-size: 11px;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.ui-next .next-dock button i {
+    font-size: 18px;
+}
+
+.ui-next .next-dock button[aria-pressed="true"] {
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--accent-color);
+}
+
+.next-sheet {
+    display: none;
+}
+
+/* Draw 3D's buttons, in a row above the dock */
+.ui-next body > .draw3d-tools {
+    display: none;
+}
+
+.ui-next.next-has-tools body > .draw3d-tools {
+    position: fixed;
+    z-index: 1003;
+    left: 8px;
+    right: 8px;
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+    display: grid;
+    padding: 4px;
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(40px);
+    -webkit-backdrop-filter: blur(40px);
+}
+
+.ui-next body > .draw3d-tools button {
+    height: 44px;
+    border: none;
+    border-radius: 10px;
+    font-size: 14px;
+}
+
+.ui-next body > .draw3d-tools button[aria-pressed="false"] {
+    background: none;
+}
+
+.ui-next .next-sheet.open {
+    position: fixed;
+    z-index: 1002;
+    left: 8px;
+    right: 8px;
+    bottom: max(calc(80px + env(safe-area-inset-bottom, 0px)), calc(var(--keyboard, 0px) + 8px));
+    height: 50vh;
+    height: 50dvh;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(40px);
+    -webkit-backdrop-filter: blur(40px);
+    color: var(--text-primary);
+    overflow: hidden;
+}
+
+.ui-next .next-sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px 4px 16px;
+    touch-action: none; /* for the swipe down */
+    cursor: grab;
+}
+
+.ui-next .next-sheet-head h2 {
+    margin: 0;
+    font-size: 15px;
+}
+
+.ui-next .next-sheet-head button {
+    width: 44px;
+    height: 44px;
+    border: none;
+    background: none;
+    color: var(--text-primary);
+    font-size: 24px;
+    cursor: pointer;
+}
+
+.ui-next .next-sheet-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 16px 16px;
+}
+
+/* Everything the old panel held is in the sheets */
+.ui-next .control-panel {
+    display: none !important;
+}
+
+.ui-next .next-sheet-body #settingsContent {
+    margin-top: 0;
+}
+
+.ui-next .next-sheet-body .advanced-section:has(> #settingsContent) > .advanced-toggle {
+    display: none;
+}
+
+/* Start AI is the first thing in its sheet, and big */
+.ui-next .next-sheet[data-sheet="start"] .next-sheet-body > .control-item:first-child button:not(.stream-control-button) {
+    width: 100%;
+    min-height: 56px;
+    font-size: 16px;
+}
+
+.ui-next .next-sheet-body > .control-group:first-child > .group-title {
+    display: none;
+}
+
+/* Layer rows sized for a thumb */
+.ui-next .next-sheet .camera-layer {
+    min-height: 56px;
+    gap: 8px;
+    font-size: 15px;
+}
+
+.ui-next .next-sheet .camera-layer-handle {
+    width: 44px;
+    height: 44px;
+    font-size: 16px;
+}
+
+/* the whole height of the row ticks the layer */
+.ui-next .next-sheet .camera-layer label {
+    min-height: 44px;
+}
+
+.ui-next .next-sheet .camera-layer input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+}
+
+.ui-next .next-sheet .camera-layer .camera-layer-pick {
+    width: 44px;
+    height: 40px;
+}
+
+/* The picture keeps the full width: no side panel takes room from it */
+.ui-next #fluidCanvas {
+    width: 100% !important;
+}
+
+@media (min-width: 769px) {
+    .ui-next .next-dock {
+        left: 20px;
+        right: auto;
+        width: 360px;
+        bottom: 20px;
+    }
+
+    .ui-next.next-has-tools body > .draw3d-tools {
+        left: 20px;
+        right: auto;
+        width: 360px;
+        bottom: 92px;
+    }
+
+    .ui-next .next-sheet.open {
+        left: 20px;
+        right: auto;
+        width: 360px;
+        top: 20px;
+        bottom: 92px;
+        height: auto;
+    }
+}

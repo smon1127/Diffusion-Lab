@@ -148,7 +148,8 @@ const commonParams = {
     MEDIA_SCALE: 1.0,             // Media layer width, as a share of the screen width
     VIDEO_INPUT_DEVICE_ID: null,  // Video input layer: the chosen video device (null = not chosen yet)
     VIDEO_INPUT_SCALE: 1.0,       // Video input layer width, as a share of the screen width
-    DRAW_COLOR: '#ffffff',       // Draw layer: brush color, with opacity as #rrggbbaa
+    DRAW_COLOR: '#ffffff',       // Draw and Draw 3D: brush color, with opacity as #rrggbbaa
+    DRAW3D_RAINBOW: true,        // Draw 3D: rainbow colors instead of the brush color
     DRAW_SIZE: 12,                // brush width, px
     // Layer settings
     CAMERA_REMOVE_BG: true,       // camera layer: Remove background
@@ -5231,9 +5232,9 @@ window.addEventListener('keydown', e => {
     // Require Ctrl modifier for shortcuts to avoid conflicts with text input
     // Use only Ctrl key to avoid interfering with Mac Cmd shortcuts
     // Undo the last stroke (Ctrl or Cmd, as usual for undo)
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && (draw3dTool() || cameraLayerOn('draw'))) {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && (draw3dTurns() || cameraLayerOn('draw'))) {
         e.preventDefault();
-        if (draw3dTool()) draw3d.undo();
+        if (draw3dTurns()) draw3d.undo();
         else undoStroke();
         return;
     }
@@ -7508,37 +7509,99 @@ function initCameraLayers() {
     list.addEventListener('pointerdown', startCameraLayerDrag);
 }
 
-// Dragging a handle moves its row live; the rows are moved, never rebuilt, so the color
-// picker keeps its listeners. Document listeners, since moving a node drops pointer capture.
+// Dragging a handle: the row follows the finger and the others slide out of its way. The
+// rows are only reordered in the page once it's let go, then moved, never rebuilt, so the
+// color picker keeps its listeners. Document listeners, so the drag can't lose the pointer.
+const LAYER_SETTLE_MS = 180; // as the transition in the styles
+const DRAG_SCROLL_EDGE = 48; // px from the edge of the menu where it scrolls along
+const DRAG_SCROLL_SPEED = 8; // px per frame
+
 function startCameraLayerDrag(e) {
     const item = e.target.closest('.camera-layer-handle') && e.target.closest('.camera-layer');
     if (!item) return;
-    e.preventDefault();
     const list = item.parentElement;
+    if (list.classList.contains('reordering')) return; // one at a time
+    e.preventDefault();
+    list.classList.add('reordering');
     item.classList.add('dragging');
 
-    const move = ev => {
-        const others = [...list.children].filter(el => el !== item);
-        const before = others.find(el => {
-            const rect = el.getBoundingClientRect();
-            return ev.clientY < rect.top + rect.height / 2;
+    const items = [...list.children];
+    const from = items.indexOf(item);
+    const boxes = items.map(el => ({ top: el.offsetTop, height: el.offsetHeight }));
+    const own = boxes[from];
+    const first = boxes[0];
+    const last = boxes[boxes.length - 1];
+    const step = own.height + (boxes[1].top - first.top - first.height); // row and gap
+    const scroller = list.closest('.next-sheet-body, .panel-content');
+    const startScroll = scroller.scrollTop;
+    const startY = e.clientY;
+    let y = startY;
+    let to = from;
+    let frame;
+
+    const place = () => {
+        const moved = y - startY + scroller.scrollTop - startScroll;
+        const offset = Math.max(first.top - own.top, Math.min(last.top + last.height - own.top - own.height, moved));
+        item.style.transform = `translateY(${offset}px) scale(1.02)`;
+        // A row gives way once the leading edge of the dragged one passes its middle
+        to = from;
+        boxes.forEach(({ top, height }, i) => {
+            const middle = top + height / 2;
+            if (i < from && own.top + offset < middle) to = Math.min(to, i);
+            if (i > from && own.top + offset + own.height > middle) to = Math.max(to, i);
         });
-        if (before ? item.nextElementSibling !== before : list.lastElementChild !== item) {
-            list.insertBefore(item, before || null);
-        }
+        items.forEach((el, i) => {
+            if (el === item) return;
+            const shift = i >= to && i < from ? step : i > from && i <= to ? -step : 0;
+            el.style.transform = shift ? `translateY(${shift}px)` : '';
+        });
     };
-    const end = () => {
+
+    // Held near the top or bottom of the menu, it scrolls to the rest of the list
+    const autoScroll = () => {
+        const view = scroller.getBoundingClientRect();
+        const rows = list.getBoundingClientRect();
+        if (y < view.top + DRAG_SCROLL_EDGE && rows.top < view.top) scroller.scrollTop -= DRAG_SCROLL_SPEED;
+        else if (y > view.bottom - DRAG_SCROLL_EDGE && rows.bottom > view.bottom) scroller.scrollTop += DRAG_SCROLL_SPEED;
+        place();
+        frame = requestAnimationFrame(autoScroll);
+    };
+
+    const move = ev => {
+        if (ev.pointerId === e.pointerId) y = ev.clientY;
+    };
+    const end = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        cancelAnimationFrame(frame);
         document.removeEventListener('pointermove', move);
         document.removeEventListener('pointerup', end);
         document.removeEventListener('pointercancel', end);
-        item.classList.remove('dragging');
-        const seg = cameraSegmentation;
-        seg.layers = [...list.children].map(el => seg.layers.find(l => l.id === el.dataset.layer));
-        saveToLocalStorage(STORAGE_KEYS.CAMERA_LAYERS, seg.layers);
+        y = ev.type === 'pointercancel' ? startY : ev.clientY;
+        place();
+        if (ev.type === 'pointercancel') {
+            to = from;
+            items.forEach(el => { el.style.transform = ''; });
+        }
+        // Glide into the free slot, then make that the order
+        const slot = to < from ? boxes[to].top : boxes[to].top + boxes[to].height - own.height;
+        item.classList.add('settling');
+        item.style.transform = to === from ? '' : `translateY(${slot - own.top}px)`;
+        setTimeout(() => {
+            list.classList.remove('reordering');
+            item.classList.remove('dragging', 'settling');
+            items.forEach(el => { el.style.transform = ''; });
+            if (to === from) return;
+            list.insertBefore(item, items[to < from ? to : to + 1] || null);
+            const seg = cameraSegmentation;
+            seg.layers = [...list.children].map(el => seg.layers.find(l => l.id === el.dataset.layer));
+            saveToLocalStorage(STORAGE_KEYS.CAMERA_LAYERS, seg.layers);
+            syncLayers(); // the order decides what's drawn over what
+        }, LAYER_SETTLE_MS);
     };
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', end);
     document.addEventListener('pointercancel', end);
+    autoScroll();
 }
 
 // Applies the layer list: starts and stops each layer's source, shows its controls, and
@@ -7549,6 +7612,7 @@ function syncLayers() {
     syncVideoInputLayer();
     syncAudioLayer();
     syncFluidLayer();
+    document.dispatchEvent(new Event('layerschange')); // the new UI's tool row follows
     layerOutput.direct = isFluidDirect();
     layerOutput.canvas.style.display = layerOutput.direct ? 'none' : 'block';
     // Composited, the fluid canvas stays on top, invisible, for the drawing input
@@ -7637,7 +7701,8 @@ function showLayerControls(id, show) {
     const controls = document.getElementById(id);
     if (!controls) return;
     const list = document.getElementById('cameraLayersList');
-    const scroller = document.getElementById('panelContent');
+    // the new UI (?ui=next) has the list in a sheet
+    const scroller = list.closest('.next-sheet-body') || document.getElementById('panelContent');
     const before = list.getBoundingClientRect().top;
     controls.style.display = show ? 'block' : 'none';
     const moved = list.getBoundingClientRect().top - before;
@@ -7699,7 +7764,8 @@ function drawLayer(ctx, id) {
     } else if (id === 'draw') {
         drawDrawLayer(ctx);
     } else if (id === 'draw3d') {
-        draw3d.composite(ctx, aiLoading); // no animation while the AI loads
+        draw3d.setPaint(config.DRAW_COLOR, config.DRAW3D_RAINBOW);
+            draw3d.composite(ctx, aiLoading); // no animation while the AI loads
     } else if (id === 'color') {
         ctx.fillStyle = rgbToHex(config.BACK_COLOR.r, config.BACK_COLOR.g, config.BACK_COLOR.b);
         ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
@@ -7847,7 +7913,7 @@ function initDrawInput() {
             return;
         }
         if (touches.length !== 2) return;
-        const draw = cameraLayerOn('draw');
+        const draw = cameraLayerOn('draw') && !draw3dDrawing();
         drawing.touch = { from: midpoint(touches), spread: fingerDistance(touches), time: e.timeStamp, tap: true, draw };
         if (!draw) return;
         e.preventDefault();
@@ -7897,51 +7963,100 @@ function initDrawInput() {
     window.addEventListener('touchcancel', endTouch, true);
 }
 
-// Draw 3D: with its layer on and a tool other than Stir chosen, one finger or a plain mouse
-// drag on the picture goes to it instead of the fluid. Shift+drag and two fingers stay with
-// the Draw layer. Capture phase, and propagation stops here, so the fluid never sees it.
-function draw3dTool() {
-    return cameraLayerOn('draw3d') && draw3d.tool !== 'stir' ? draw3d.tool : null;
+// Draw 3D. With its layer on and Draw pressed, one finger or a plain mouse drag draws; with
+// Draw off it goes to the fluid. Two fingers turn the shape (desktop: right-drag or a
+// trackpad scroll); they stay with the Draw layer while that is on and Draw 3D isn't drawing.
+// Capture phase, and propagation stops here, so the fluid never sees these.
+const draw3dDrawing = () => cameraLayerOn('draw3d') && draw3d.drawing;
+const draw3dTurns = () => cameraLayerOn('draw3d') && (draw3d.drawing || !cameraLayerOn('draw'));
+
+function toggleDraw3d(name) {
+    if (name === 'draw') draw3d.setDrawing(!draw3d.drawing);
+    else draw3d.setSpin(!draw3d.spin);
+    document.querySelector('[data-draw3d="draw"]').setAttribute('aria-pressed', draw3d.drawing);
+    document.querySelector('[data-draw3d="spin"]').setAttribute('aria-pressed', draw3d.spin);
 }
 
 function initDraw3dInput() {
-    let pointer = null; // the pointerId of the gesture in progress
+    let pointer = null; // the pointerId of the drag in progress
+    let turning = null; // where it last was, for a right-drag
+    let twoFingers = null; // the point between them, while turning
+    let resting = false; // not moved far yet: a tap must not turn the shape
     const claim = e => {
         e.preventDefault();
         e.stopPropagation();
     };
+    const at = e => ({ x: e.clientX, y: e.clientY });
     window.addEventListener('pointerdown', e => {
-        if (!draw3dTool() || !isDrawTarget(e.target)) return;
-        if (!e.isPrimary) { // a second finger: not a 3D stroke after all
+        if (!cameraLayerOn('draw3d') || !isDrawTarget(e.target)) return;
+        if (!e.isPrimary) { // a second finger: not a stroke after all
             draw3d.cancel();
             pointer = null;
             return;
         }
-        if (e.button !== 0 || e.shiftKey) return;
+        const right = e.pointerType === 'mouse' && e.button === 2;
+        if (!right && (e.button !== 0 || e.shiftKey || !draw3d.drawing)) return;
         claim(e); // no mousedown, so no splat
         pointer = e.pointerId;
-        draw3d.start({ x: e.clientX, y: e.clientY });
+        turning = right ? at(e) : null;
+        if (!right) draw3d.start(at(e));
     }, true);
     window.addEventListener('pointermove', e => {
         if (e.pointerId !== pointer) return;
         claim(e);
-        draw3d.move({ x: e.clientX, y: e.clientY });
+        if (!turning) {
+            draw3d.move(at(e));
+            return;
+        }
+        draw3d.turn(e.clientX - turning.x, e.clientY - turning.y);
+        turning = at(e);
     }, true);
     const finish = keep => e => {
         if (pointer === null || (e.pointerId !== undefined && e.pointerId !== pointer)) return;
         pointer = null;
-        if (keep) draw3d.end();
-        else draw3d.cancel();
+        if (turning) turning = null;
+        else if (!keep) draw3d.cancel();
+        else if (!draw3d.end()) showCameraNotice('The 3D shape is full. Undo or clear it to draw more.');
     };
     window.addEventListener('pointerup', finish(true), true);
     window.addEventListener('pointercancel', finish(false), true);
     window.addEventListener('blur', finish(false));
-    // The fluid reads touch events, so a single finger is held back from it here
-    const claimTouch = e => {
-        if (draw3dTool() && e.touches.length === 1 && isDrawTarget(e.target)) claim(e);
+    window.addEventListener('contextmenu', e => {
+        if (cameraLayerOn('draw3d') && isDrawTarget(e.target)) e.preventDefault();
+    }, true);
+    // A trackpad's two-finger scroll turns it; with Shift or a pinch it sizes the brush
+    window.addEventListener('wheel', e => {
+        if (e.ctrlKey || e.shiftKey || !cameraLayerOn('draw3d') || !isDrawTarget(e.target)) return;
+        claim(e);
+        draw3d.turn(-e.deltaX / 2, -e.deltaY / 2);
+    }, { capture: true, passive: false });
+
+    // The fluid reads touch events, so they are held back from it here
+    const touch = e => {
+        const fingers = Array.from(e.touches).filter(t => isDrawTarget(t.target));
+        if (fingers.length === 1 && draw3dDrawing()) claim(e);
+        // not under the color picker, which a two-finger hold opens
+        if (fingers.length !== 2 || !draw3dTurns() || document.querySelector('.draw-picker-backdrop')) {
+            twoFingers = null;
+            return;
+        }
+        claim(e);
+        const middle = { x: (fingers[0].clientX + fingers[1].clientX) / 2, y: (fingers[0].clientY + fingers[1].clientY) / 2 };
+        if (e.type === 'touchstart' || !twoFingers) {
+            pointers.forEach(updatePointerUpData); // the first finger stops stirring
+            twoFingers = middle;
+            resting = true;
+            return;
+        }
+        if (resting && Math.hypot(middle.x - twoFingers.x, middle.y - twoFingers.y) < DRAW_START_DISTANCE) return;
+        resting = false;
+        draw3d.turn(middle.x - twoFingers.x, middle.y - twoFingers.y);
+        twoFingers = middle;
     };
-    window.addEventListener('touchstart', claimTouch, { capture: true, passive: false });
-    window.addEventListener('touchmove', claimTouch, { capture: true, passive: false });
+    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+        window.addEventListener(type, type.endsWith('move') || type.endsWith('start') ? touch : () => { twoFingers = null; },
+            { capture: true, passive: false });
+    }
 }
 
 // The debug view's frame rates: the page's (animation frames), the composited picture's and
@@ -8054,7 +8169,7 @@ function twoFingerTap(time) {
     lastTwoFingerTap = second ? -Infinity : time;
     if (navigator.vibrate) navigator.vibrate(second ? [100, 50, 100] : 50);
     if (!second) return;
-    if (draw3dTool()) {
+    if (draw3dTurns()) {
         draw3d.undo();
         return;
     }
@@ -8066,8 +8181,8 @@ function twoFingerTap(time) {
     togglePanelVisibility();
 }
 
-// With the Draw layer on, holding two fingers or Shift+click still, anywhere, opens the brush
-// color picker. Moving (drawing, or pinching the brush size) calls it off.
+// With Draw or Draw 3D on, holding two fingers or Shift+click still, anywhere, opens the brush
+// color picker. Moving (drawing, turning, or pinching the brush size) calls it off.
 function initPickerHold() {
     let timer = null;
     let from = null; // where the fingers or the mouse were when the hold began
@@ -8077,7 +8192,7 @@ function initPickerHold() {
     };
     const start = points => {
         cancel();
-        if (!cameraLayerOn('draw')) return;
+        if (!cameraLayerOn('draw') && !cameraLayerOn('draw3d')) return;
         from = points;
         timer = setTimeout(() => {
             from = null;
@@ -8143,7 +8258,7 @@ function initPanelHeader() {
     header.addEventListener('touchcancel', () => { gesture = null; });
 }
 
-// The Draw layer's color picker, in the middle of the screen. The backdrop takes the
+// The brush color picker, in the middle of the screen. The backdrop takes the
 // click or tap that closes it, so nothing underneath reacts.
 function openDrawColorPicker() {
     const input = document.getElementById('drawColorPicker');
@@ -8179,10 +8294,23 @@ function initBrushSizeSlider() {
         showBrushSize();
     });
     slider.addEventListener('change', saveConfig);
+    const rainbow = document.createElement('label');
+    rainbow.className = 'rainbow-row';
+    rainbow.innerHTML = '<input type="checkbox" id="draw3dRainbow"> Rainbow 3D shape';
+    picker.insertBefore(rainbow, row);
+    rainbow.querySelector('input').addEventListener('change', e => {
+        config.DRAW3D_RAINBOW = e.target.checked;
+        showDrawPaint();
+        saveConfig();
+    });
     // before Coloris opens and places the picker, so it has its full height
     input.addEventListener('click', () => {
         picker.classList.add('draw-picker');
+        picker.classList.toggle('paints-3d', cameraLayerOn('draw3d'));
+        // the size is Draw's brush only
+        picker.classList.toggle('no-brush-size', cameraLayerOn('draw3d') && !cameraLayerOn('draw'));
         showBrushSize();
+        showDrawPaint();
     });
     input.addEventListener('close', () => picker.classList.remove('draw-picker'));
 }
@@ -8194,11 +8322,22 @@ function showBrushSize() {
     document.getElementById('brushSizeValue').textContent = Math.round(config.DRAW_SIZE);
 }
 
+// Draw 3D's swatch and the picker's Rainbow box
+function showDrawPaint() {
+    const swatch = document.getElementById('draw3dColor');
+    if (swatch) swatch.style.background = config.DRAW3D_RAINBOW ? '' : config.DRAW_COLOR; // '': the CSS rainbow
+    const box = document.getElementById('draw3dRainbow');
+    if (box) box.checked = config.DRAW3D_RAINBOW;
+}
+
 function updateDrawColor(color) {
     config.DRAW_COLOR = color;
+    // a color picked for the 3D shape replaces its rainbow
+    if (cameraLayerOn('draw3d')) config.DRAW3D_RAINBOW = false;
     const swatch = document.getElementById('drawColorPicker');
     swatch.value = color;
     swatch.style.backgroundColor = color;
+    showDrawPaint();
     saveConfig();
 }
 
@@ -10496,6 +10635,7 @@ function resetValues() {
         config.STATIC_COLOR = { r: 0, g: 0.831, b: 1 }; // Default cyan color
         config.BACK_COLOR = { r: 0, g: 0, b: 0 }; // Default black background
         config.DRAW_COLOR = '#ffffff';
+        config.DRAW3D_RAINBOW = true;
         config.DRAW_SIZE = 12;
         
         // Restore telegram settings
@@ -10778,7 +10918,8 @@ function initializeColorPickers() {
         }
     }
     
-    // The Draw layer's brush
+    // The brush
+    showDrawPaint();
     const drawColorPicker = document.getElementById('drawColorPicker');
     if (drawColorPicker) {
         drawColorPicker.value = config.DRAW_COLOR;
