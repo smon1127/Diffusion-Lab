@@ -278,3 +278,14 @@ Set `DEBUG=true` in `start-diffusion-lab.sh` for verbose logging and development
 ---
 
 **Need help?** Check the console output for detailed debugging information, or refer to the troubleshooting sections above.
+## Smoke test
+
+```bash
+npm install
+npx playwright-core install chromium-headless-shell
+npm run smoke
+```
+
+Checks that the page loads, layers toggle, strokes and undo work, settings survive a reload,
+and that the elements TouchOSC, Telegram and saved settings reach by id still exist
+(`tests/control-ids.json`). Run it before merging UI changes.
