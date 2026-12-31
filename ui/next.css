@@ -109,6 +109,39 @@
     max-height: calc(100dvh - 100px) !important;
 }
 
+/* Layer rows sized for a thumb */
+.ui-next .next-sheet .camera-layer {
+    min-height: 56px;
+    gap: 8px;
+    font-size: 15px;
+}
+
+.ui-next .next-sheet .camera-layer-handle {
+    width: 44px;
+    height: 44px;
+    font-size: 16px;
+}
+
+/* the whole height of the row ticks the layer */
+.ui-next .next-sheet .camera-layer label {
+    min-height: 44px;
+}
+
+.ui-next .next-sheet .camera-layer input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+}
+
+.ui-next .next-sheet .camera-layer .camera-layer-pick {
+    width: 44px;
+    height: 40px;
+}
+
+.ui-next .next-sheet .camera-layer-tool {
+    height: 44px;
+    font-size: 15px;
+}
+
 /* The dock does the header's and the scroll button's job; the sheet has its own title */
 .ui-next .control-panel .panel-header,
 .ui-next .control-panel .scroll-button,

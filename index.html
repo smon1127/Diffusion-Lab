@@ -3213,9 +3213,27 @@
                 font-size: 13px;
             }
 
+            /* Dragging: the row is under the finger, the others slide out of its way */
+            .camera-layers.reordering .camera-layer {
+                transition: transform 0.18s ease;
+            }
+
             .camera-layer.dragging {
+                position: relative;
+                z-index: 2;
+                background: #10262b; /* opaque: it passes over the other rows */
                 border-color: var(--accent-color);
-                box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+                box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+            }
+
+            .camera-layers.reordering .camera-layer.dragging:not(.settling) {
+                transition: none; /* follows the finger directly */
+            }
+
+            @media (prefers-reduced-motion: reduce) {
+                .camera-layers.reordering .camera-layer {
+                    transition: none;
+                }
             }
 
             .camera-layer-handle {

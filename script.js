@@ -7490,37 +7490,99 @@ function initCameraLayers() {
     list.addEventListener('pointerdown', startCameraLayerDrag);
 }
 
-// Dragging a handle moves its row live; the rows are moved, never rebuilt, so the color
-// picker keeps its listeners. Document listeners, since moving a node drops pointer capture.
+// Dragging a handle: the row follows the finger and the others slide out of its way. The
+// rows are only reordered in the page once it's let go, then moved, never rebuilt, so the
+// color picker keeps its listeners. Document listeners, so the drag can't lose the pointer.
+const LAYER_SETTLE_MS = 180; // as the transition in the styles
+const DRAG_SCROLL_EDGE = 48; // px from the edge of the menu where it scrolls along
+const DRAG_SCROLL_SPEED = 8; // px per frame
+
 function startCameraLayerDrag(e) {
     const item = e.target.closest('.camera-layer-handle') && e.target.closest('.camera-layer');
     if (!item) return;
-    e.preventDefault();
     const list = item.parentElement;
+    if (list.classList.contains('reordering')) return; // one at a time
+    e.preventDefault();
+    list.classList.add('reordering');
     item.classList.add('dragging');
 
-    const move = ev => {
-        const others = [...list.children].filter(el => el !== item);
-        const before = others.find(el => {
-            const rect = el.getBoundingClientRect();
-            return ev.clientY < rect.top + rect.height / 2;
+    const items = [...list.children];
+    const from = items.indexOf(item);
+    const boxes = items.map(el => ({ top: el.offsetTop, height: el.offsetHeight }));
+    const own = boxes[from];
+    const first = boxes[0];
+    const last = boxes[boxes.length - 1];
+    const step = own.height + (boxes[1].top - first.top - first.height); // row and gap
+    const scroller = list.closest('.next-sheet-body, .panel-content');
+    const startScroll = scroller.scrollTop;
+    const startY = e.clientY;
+    let y = startY;
+    let to = from;
+    let frame;
+
+    const place = () => {
+        const moved = y - startY + scroller.scrollTop - startScroll;
+        const offset = Math.max(first.top - own.top, Math.min(last.top + last.height - own.top - own.height, moved));
+        item.style.transform = `translateY(${offset}px) scale(1.02)`;
+        // A row gives way once the leading edge of the dragged one passes its middle
+        to = from;
+        boxes.forEach(({ top, height }, i) => {
+            const middle = top + height / 2;
+            if (i < from && own.top + offset < middle) to = Math.min(to, i);
+            if (i > from && own.top + offset + own.height > middle) to = Math.max(to, i);
         });
-        if (before ? item.nextElementSibling !== before : list.lastElementChild !== item) {
-            list.insertBefore(item, before || null);
-        }
+        items.forEach((el, i) => {
+            if (el === item) return;
+            const shift = i >= to && i < from ? step : i > from && i <= to ? -step : 0;
+            el.style.transform = shift ? `translateY(${shift}px)` : '';
+        });
     };
-    const end = () => {
+
+    // Held near the top or bottom of the menu, it scrolls to the rest of the list
+    const autoScroll = () => {
+        const view = scroller.getBoundingClientRect();
+        const rows = list.getBoundingClientRect();
+        if (y < view.top + DRAG_SCROLL_EDGE && rows.top < view.top) scroller.scrollTop -= DRAG_SCROLL_SPEED;
+        else if (y > view.bottom - DRAG_SCROLL_EDGE && rows.bottom > view.bottom) scroller.scrollTop += DRAG_SCROLL_SPEED;
+        place();
+        frame = requestAnimationFrame(autoScroll);
+    };
+
+    const move = ev => {
+        if (ev.pointerId === e.pointerId) y = ev.clientY;
+    };
+    const end = ev => {
+        if (ev.pointerId !== e.pointerId) return;
+        cancelAnimationFrame(frame);
         document.removeEventListener('pointermove', move);
         document.removeEventListener('pointerup', end);
         document.removeEventListener('pointercancel', end);
-        item.classList.remove('dragging');
-        const seg = cameraSegmentation;
-        seg.layers = [...list.children].map(el => seg.layers.find(l => l.id === el.dataset.layer));
-        saveToLocalStorage(STORAGE_KEYS.CAMERA_LAYERS, seg.layers);
+        y = ev.type === 'pointercancel' ? startY : ev.clientY;
+        place();
+        if (ev.type === 'pointercancel') {
+            to = from;
+            items.forEach(el => { el.style.transform = ''; });
+        }
+        // Glide into the free slot, then make that the order
+        const slot = to < from ? boxes[to].top : boxes[to].top + boxes[to].height - own.height;
+        item.classList.add('settling');
+        item.style.transform = to === from ? '' : `translateY(${slot - own.top}px)`;
+        setTimeout(() => {
+            list.classList.remove('reordering');
+            item.classList.remove('dragging', 'settling');
+            items.forEach(el => { el.style.transform = ''; });
+            if (to === from) return;
+            list.insertBefore(item, items[to < from ? to : to + 1] || null);
+            const seg = cameraSegmentation;
+            seg.layers = [...list.children].map(el => seg.layers.find(l => l.id === el.dataset.layer));
+            saveToLocalStorage(STORAGE_KEYS.CAMERA_LAYERS, seg.layers);
+            syncLayers(); // the order decides what's drawn over what
+        }, LAYER_SETTLE_MS);
     };
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', end);
     document.addEventListener('pointercancel', end);
+    autoScroll();
 }
 
 // Applies the layer list: starts and stops each layer's source, shows its controls, and

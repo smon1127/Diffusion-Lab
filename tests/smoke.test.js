@@ -183,3 +183,33 @@ test('new UI (?ui=next): dock, Layers sheet and a tap that only closes it', asyn
     assert.equal(await page.locator('#controlPanel').isVisible(), false);
     assert.deepEqual(errors, []);
 });
+
+test('dragging a layer moves it under the pointer and saves the order', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(url + '?ui=next');
+    await settle();
+    await page.locator('[data-dock="layers"]').click();
+    const order = () => page.evaluate(() => cameraSegmentation.layers.map(layer => layer.id));
+    const before = await order();
+    const row = id => page.locator(`.next-sheet [data-layer="${id}"]`);
+    const handle = await row(before[0]).locator('.camera-layer-handle').boundingBox();
+    assert.ok((await row(before[1]).boundingBox()).height >= 56, 'thumb-sized rows');
+    const x = handle.x + handle.width / 2, y = handle.y + handle.height / 2;
+    const top = (await row(before[0]).boundingBox()).y;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 100, { steps: 5 }); // direct manipulation
+    await page.waitForTimeout(100);
+    assert.ok(Math.abs((await row(before[0]).boundingBox()).y - top - 100) < 4, 'the row follows');
+    assert.deepEqual(await order(), before, 'not reordered before release');
+    await page.mouse.move(x, y + 60, { steps: 5 }); // past the middle of one row
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    const after = await order();
+    assert.equal(after.indexOf(before[0]), 1);
+    assert.deepEqual(await page.locator('#cameraLayersList > li').evaluateAll(rows => rows.map(r => r.dataset.layer)), after);
+    await page.reload();
+    await settle();
+    assert.deepEqual(await order(), after);
+    assert.deepEqual(errors, []);
+});
