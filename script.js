@@ -5665,6 +5665,7 @@ const RUNPOD_API_URL = 'api/runpod.php';
 const POD_START_TIMEOUT_MS = 10 * 60 * 1000; // resuming takes 1-2 min; a GPU machine new to the image ~7
 const POD_STATUS_POLL_MS = 2000;             // while the pod starts
 const POD_KEEPALIVE_MS = 15000;              // while streaming: keeps our session, refreshes the token
+const UNWATCHED_STOP_MS = 5 * 60 * 1000;     // nobody can see the AI output: stop the stream
 const POD_RESIZE_TIMEOUT_MS = 5 * 60 * 1000; // rebuilding the pipeline at another size: 1-2 min
 // The first use of a size on a GPU type builds its TensorRT engines (~15 min, the pod says
 // "building engines ..."); start and size switch then wait this long instead
@@ -6363,9 +6364,24 @@ async function waitForPod() {
     throw new Error(START_CANCELLED);
 }
 
+// The pod's idle stop only counts connections, so the page ends a stream that nobody watches.
+// "Watched": the AI view is shown in a visible tab, or the pop-out window is visible.
+function isStreamWatched() {
+    const popup = streamState.popupWindow;
+    if (popup && !popup.closed && popup.document.visibilityState === 'visible') return true;
+    return !document.hidden && !!document.getElementById('streamOverlay')?.classList.contains('visible');
+}
+
 // While streaming: keeps our session on the pod alive and refreshes the token
 async function keepPodSession() {
     if (!streamState.isStreaming) return;
+    // Wall-clock time, since background tabs run timers late
+    if (isStreamWatched()) streamState.watchedAt = Date.now();
+    else if (Date.now() - streamState.watchedAt > UNWATCHED_STOP_MS) {
+        stopStream();
+        updateStreamStatus('Stopped: AI view not shown for 5 min', 'idle');
+        return;
+    }
     try {
         const status = await runpodApi('status');
         rememberPodStatus(status);
@@ -6464,6 +6480,7 @@ async function startStream(showOverlay = true) {
         streamState.peerConnection = await connectToPod(streamState.mediaStream);
 
         streamState.isStreaming = true;
+        streamState.watchedAt = Date.now();
         await updateStreamParameters({ force: true });
         updateStreamStatus('Active', 'active');
         addStreamEventToDebug({ type: 'stream_started' });
@@ -6585,6 +6602,7 @@ function restartStream() {
 
 // Best effort on leaving the page; the pod's idle shutdown is the real guarantee
 window.addEventListener('pagehide', () => {
+    closePodConnection(); // ends the session on the pod, which otherwise has to notice the drop
     if (streamState.session) {
         navigator.sendBeacon(`${RUNPOD_API_URL}?action=stop`, JSON.stringify({ session: streamState.session }));
     }

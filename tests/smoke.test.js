@@ -156,3 +156,17 @@ test('settings survive a reload', async () => {
     assert.deepEqual(await read(), saved);
     assert.deepEqual(errors, []);
 });
+
+test('a stream nobody watches is stopped after 5 minutes', async () => {
+    const run = (minutes, shown) => page.evaluate(async ([minutes, shown]) => {
+        document.getElementById('streamOverlay').classList.toggle('visible', shown);
+        Object.assign(streamState, { isStreaming: true, session: null, watchedAt: Date.now() - minutes * 60000 });
+        await keepPodSession();
+        const streaming = streamState.isStreaming;
+        stopStream();
+        return streaming;
+    }, [minutes, shown]);
+    assert.equal(await run(6, true), true, 'shown');
+    assert.equal(await run(4, false), true, 'hidden for a short time');
+    assert.equal(await run(6, false), false, 'hidden too long');
+});

@@ -46,6 +46,7 @@ Click **Start AI**. The AI runs on an on-demand RunPod GPU (StreamDiffusion, SDX
 the first frames appear after about 2 minutes while the GPU starts. Nobody needs an API key:
 `api/runpod.php` holds the RunPod key on the server (see `.env.example`), and `pod/` is the
 GPU side (see `pod/README.md`). The GPU stops itself a few minutes after the last session.
+A stream ends after 5 minutes with neither the AI view nor the pop-out window visible.
 
 ### 4. Configure Telegram Bot (Optional)
 1. Create a bot via [@BotFather](https://t.me/BotFather) on Telegram
